@@ -14,9 +14,9 @@
 #define OFF_FN_HOSTILES_UPDATE  0x07e804u
 #define OFF_FN_HOSTILES_RESET   0x07f2b4u
 #define OFF_FN_UNIFORM_MAT4     0x14affcu
-#define OFF_FN_SET_SLOT         0x1b15c4u /* set_slot(desc_0x4c, item_def*, init_flag) */
-#define OFF_FN_GIVE_WEP         0x1dad08u /* give_wep(wep_mgr, a1, a2, desc_0x4c, flag) */
+#define OFF_FN_GIVE_WEP         0x1dad08u /* give_wep(wep_mgr, a1, a2, WepDesc*, flag) */
 #define OFF_FN_FE_ELEM_ALPHA    0x249064u
+#define OFF_FN_HASH_STR         0x37fc72u /* uint32_t hash_str(const char *name) */
 
 /* Relocated MOVW/MOVT pairs */
 #define OFF_INS_HUD_MGR_MOVW    0x07ebeau /* r0 -> &g_hud_mgr (0x8192e02c) */
@@ -53,9 +53,6 @@
 #define PLR_OFF_SUBOBJ          0x00056cu /* *(player + 0x56c) */
 #define SUBOBJ_OFF_WEP_MGR      0x001a64u /* *(subobj + 0x1a64) -> wep_mgr */
 #define PLR_OFF_VALID_PTR       0x000674u
-#define PLR_OFF_CUR_WEP         0x000a90u
-#define PLR_OFF_SLOT0           0x000b00u /* stride 0xC4; +0x04 = item_def* */
-#define PLR_OFF_SLOT1           0x000bc4u
 
 /* HUD offsets */
 #define HUD_OFF_HOSTILES_ROOT   0x010658u
@@ -73,11 +70,17 @@
 #define ROUND_BONUS             250
 #define BOX_COST                950
 
-typedef void *(*fn_get_hud_t)(void *hud_mgr);
-typedef void  (*fn_hud_set_text_t)(void *elem, const char *str, int a2, int localize);
-typedef void  (*fn_fe_elem_alpha_t)(void *elem, float alpha);
-typedef void *(*fn_set_slot_t)(void *desc, const void *item_def, int32_t init_flag);
-typedef void *(*fn_give_wep_t)(void *wep_mgr, int32_t a1, int32_t a2, const void *desc, int32_t flag);
+/* Exact 0x24-byte descriptor verified in 0x811db3fa & callers 0x810aea30 / 0x810c4da0 */
+typedef struct {
+    uint32_t hash;      /* +0x00: returned by 0x8137fc72(name) */
+    char     name[32];  /* +0x04: null-terminated ASCII name (<= 31 chars) */
+} WepDesc;
+
+typedef void    *(*fn_get_hud_t)(void *hud_mgr);
+typedef void     (*fn_hud_set_text_t)(void *elem, const char *str, int a2, int localize);
+typedef void     (*fn_fe_elem_alpha_t)(void *elem, float alpha);
+typedef uint32_t (*fn_hash_str_t)(const char *name);
+typedef void    *(*fn_give_wep_t)(void *wep_mgr, int32_t a1, int32_t a2, const WepDesc *desc, int32_t flag);
 
 typedef struct {
     int32_t     wep_id;
@@ -206,7 +209,7 @@ static int32_t             g_addrs_ready = 0;
 static fn_get_hud_t        g_get_hud = 0;
 static fn_hud_set_text_t   g_hud_set_text = 0;
 static fn_fe_elem_alpha_t  g_fe_elem_alpha = 0;
-static fn_set_slot_t       g_set_slot = 0;
+static fn_hash_str_t       g_hash_str = 0;
 static fn_give_wep_t       g_give_wep = 0;
 
 static SceUID              g_hook_uid[6] = { -1, -1, -1, -1, -1, -1 };
@@ -217,18 +220,18 @@ static tai_hook_ref_t      g_ref_uniform_mat4;
 static tai_hook_ref_t      g_ref_give_wep;
 static tai_hook_ref_t      g_ref_set_fb;
 
-/* Live capture from engine's own give_wep(0x811dad08) calls */
+/* Live capture & grant diagnostics */
 static volatile int32_t    g_in_our_grant = 0;
 static volatile uint32_t   g_gw_hits = 0;
 static volatile uint32_t   g_gw_local_hits = 0;
-static volatile int32_t    g_gw_local_captured = 0;
 static volatile int32_t    g_gw_primary_locked = 0;
 static volatile int32_t    g_gw_r1 = 0;
 static volatile int32_t    g_gw_r2 = 0;
-static volatile int32_t    g_gw_d0 = -1;
-static volatile int32_t    g_gw_flag = 1;
+static volatile int32_t    g_last_ret_hdl = -1;
+static volatile uint32_t   g_last_ret_ent = 0;
 static char                g_gw_seen_name[24] = "-";
 static char                g_last_match_name[24] = "-";
+static char                g_last_ret_name[24] = "-";
 static char                g_tbl_sample[24] = "-";
 static uint32_t            g_tbl_count = 0;
 
@@ -708,8 +711,8 @@ static int get_item_tbl_range(const uint8_t **out_arr, uint32_t *out_cnt) {
     return 1;
 }
 
-/* Capture live give_wep(0x811dad08) call signature safely — skip map load */
-static void *hook_give_wep(void *wep_mgr, int32_t a1, int32_t a2, const void *desc, int32_t flag) {
+/* Capture live give_wep(0x811dad08) WepDesc safely — skip map load */
+static void *hook_give_wep(void *wep_mgr, int32_t a1, int32_t a2, const WepDesc *desc, int32_t flag) {
     if (g_in_hostiles && g_addrs_ready == 1 && !g_in_our_grant &&
         is_plausible_aligned_ptr(wep_mgr) && a1 >= 0 && a1 < 7 &&
         is_plausible_aligned_ptr(desc)) {
@@ -717,26 +720,12 @@ static void *hook_give_wep(void *wep_mgr, int32_t a1, int32_t a2, const void *de
         void *local_mgr = get_wep_mgr(get_local_player());
         if (local_mgr && wep_mgr == local_mgr) {
             g_gw_local_hits++;
-            const int32_t *dw = (const int32_t *)desc;
-            const uint8_t *def_ptr = (const uint8_t *)(uintptr_t)dw[1];
             if (!g_gw_primary_locked || a1 == 0) {
                 g_gw_r1 = a1;
                 g_gw_r2 = a2;
-                g_gw_d0 = dw[0];
-                g_gw_flag = flag;
-                g_gw_local_captured = 1;
                 if (a1 == 0) g_gw_primary_locked = 1;
             }
-            const uint8_t *arr = 0;
-            uint32_t cnt = 0;
-            if (get_item_tbl_range(&arr, &cnt)) {
-                uintptr_t dp = (uintptr_t)def_ptr;
-                uintptr_t lo = (uintptr_t)arr;
-                uintptr_t hi = lo + (uintptr_t)cnt * ITEM_DEF_STRIDE;
-                if (dp >= lo && dp + ITEM_DEF_STRIDE <= hi) {
-                    valid_def_str(def_ptr, g_gw_seen_name, (int)sizeof(g_gw_seen_name));
-                }
-            }
+            valid_def_str((const uint8_t *)desc->name, g_gw_seen_name, (int)sizeof(g_gw_seen_name));
         }
     }
     return TAI_CONTINUE(void *, g_ref_give_wep, wep_mgr, a1, a2, desc, flag);
@@ -950,19 +939,19 @@ static void resolve_game_addrs(void *mgr) {
     g_get_hud        = (fn_get_hud_t)(g_seg0 + OFF_FN_GET_HUD + 1u);
     g_hud_set_text   = (fn_hud_set_text_t)(g_seg0 + OFF_FN_HUD_SET_TEXT + 1u);
     g_fe_elem_alpha  = (fn_fe_elem_alpha_t)(g_seg0 + OFF_FN_FE_ELEM_ALPHA + 1u);
-    g_set_slot       = (fn_set_slot_t)(g_seg0 + OFF_FN_SET_SLOT + 1u);
+    g_hash_str       = (fn_hash_str_t)(g_seg0 + OFF_FN_HASH_STR + 1u);
     g_give_wep       = (fn_give_wep_t)(g_seg0 + OFF_FN_GIVE_WEP + 1u);
     g_addrs_ready    = 1;
 }
 
-static const void *find_item_def(const char *key) {
-    if (!key || !key[0]) return 0;
+static int find_item_def_name(const char *key, char *out_name, int out_sz) {
+    if (!key || !key[0] || !out_name || out_sz < 4) return 0;
     const uint8_t *arr = 0;
     uint32_t cnt = 0;
     if (!get_item_tbl_range(&arr, &cnt)) return 0;
     g_tbl_count = cnt;
 
-    const void *best_def = 0;
+    int found = 0;
     int best_score = 9999;
     char nm[32];
 
@@ -974,43 +963,59 @@ static const void *find_item_def(const char *key) {
         if (!norm_contains(nm, key)) continue;
 
         int score = len;
-        if (norm_contains(nm, "ai"))     score += 100;
-        if (norm_contains(nm, "sentry")) score += 100;
-        if (norm_contains(nm, "turret")) score += 100;
-        if (norm_contains(nm, "care"))   score += 100;
-        if (norm_contains(nm, "prop"))   score += 100;
+        if (norm_contains(nm, "ai"))      score += 100;
+        if (norm_contains(nm, "sentry"))  score += 100;
+        if (norm_contains(nm, "turret"))  score += 100;
+        if (norm_contains(nm, "care"))    score += 100;
+        if (norm_contains(nm, "prop"))    score += 100;
+        if (norm_contains(nm, "offhand")) score += 100;
         if (score < best_score) {
             best_score = score;
-            best_def = (const void *)ent;
+            found = 1;
+            sceClibSnprintf(out_name, out_sz, "%s", nm);
             sceClibSnprintf(g_last_match_name, sizeof(g_last_match_name), "%s", nm);
         }
     }
-    return best_def;
+    return found;
 }
 
 /* Returns 1 on success, or negative code for exact failure toast */
-static int try_grant_weapon(const char *key, int32_t wep_id) {
-    if (!g_set_slot || !g_give_wep) return -1;
+static int try_grant_weapon(const char *key) {
+    if (!g_hash_str || !g_give_wep) return -1;
     void *player = get_local_player();
     void *wep_mgr = get_wep_mgr(player);
     if (!wep_mgr) return -2;
-    if (!g_gw_local_captured) return -3;
 
-    const void *def = find_item_def(key);
-    if (!def) return -4;
+    char def_name[32];
+    if (!find_item_def_name(key, def_name, (int)sizeof(def_name))) return -4;
 
-    uint32_t desc[24];
-    for (int i = 0; i < 24; i++) ((volatile uint32_t *)desc)[i] = 0u;
-    g_set_slot(desc, def, 1);
-    if (g_gw_d0 >= 0 && g_gw_d0 < 47) {
-        desc[0] = (uint32_t)wep_id;
-    }
+    /* Build real 0x24-byte WepDesc via volatile loop (avoids libc memset) */
+    WepDesc desc;
+    volatile uint8_t *db = (volatile uint8_t *)&desc;
+    for (uint32_t i = 0; i < (uint32_t)sizeof(desc); i++) db[i] = 0u;
+    for (int i = 0; i < 31 && def_name[i]; i++) db[4 + i] = (uint8_t)def_name[i];
 
+    desc.hash = g_hash_str(desc.name);
+    if (desc.hash == 0u) return -6;
+
+    /* Primary weapon group (a1 = 0, flag = 1), matching caller 0x810e8430 */
     g_in_our_grant = 1;
-    void *ret = g_give_wep(wep_mgr, g_gw_r1, g_gw_r2, desc, g_gw_flag ? 1 : 0);
+    void *ret = g_give_wep(wep_mgr, 0, 0, &desc, 1);
+    if (!ret && g_gw_primary_locked && g_gw_r2 != 0) {
+        ret = g_give_wep(wep_mgr, 0, g_gw_r2, &desc, 1);
+    }
     g_in_our_grant = 0;
 
-    return ret ? 1 : -5;
+    if (!is_plausible_aligned_ptr(ret)) return -5;
+
+    uint32_t ret_ent = *(const volatile uint32_t *)((const uint8_t *)ret + 0x2c);
+    int32_t  ret_hdl = *(const volatile int32_t  *)((const uint8_t *)ret + 0x30);
+    g_last_ret_ent = ret_ent;
+    g_last_ret_hdl = ret_hdl;
+    valid_def_str((const uint8_t *)ret + 4, g_last_ret_name, (int)sizeof(g_last_ret_name));
+
+    if (ret_ent == 0u && ret_hdl == -1) return -7;
+    return 1;
 }
 
 static void set_toast(const char *text, int frames) {
@@ -1051,13 +1056,12 @@ static void update_debug_strings(void *mgr, void *player) {
     int32_t st  = *(const volatile int32_t *)(m + MGR_OFF_STATE);
     int32_t w   = *(const volatile int32_t *)(m + MGR_OFF_WAVE_IDX);
     int32_t tk  = *(const volatile int32_t *)(m + MGR_OFF_TOTAL_KILLS);
-    int32_t alv = *(const volatile int32_t *)(m + MGR_OFF_ALIVE);
 
     sceClibSnprintf(g_dbg_line1, sizeof(g_dbg_line1),
-                    "R:%d W:%d K:%d A:%d GW:%u/%u %d,%d,%d",
-                    (int)g_display_round, (int)w, (int)tk, (int)alv,
+                    "R:%d W:%d K:%d GW:%u/%u %d,%d T:%s",
+                    (int)g_display_round, (int)w, (int)tk,
                     (unsigned)g_gw_hits, (unsigned)g_gw_local_hits,
-                    (int)g_gw_r1, (int)g_gw_r2, (int)g_gw_d0);
+                    (int)g_gw_r1, (int)g_gw_r2, g_last_ret_name);
 
     if (g_cam_valid) {
         float cam[16];
@@ -1083,11 +1087,11 @@ static void update_debug_strings(void *mgr, void *player) {
     }
 
     if (player) {
-        uint32_t pf = *(const volatile uint32_t *)((const uint8_t *)player + PLR_OFF_FLAGS);
         sceClibSnprintf(g_dbg_line3, sizeof(g_dbg_line3),
-                        "F:%02X N:%u S:%s M:%s",
-                        (unsigned)(pf & 0xFFu), (unsigned)g_tbl_count,
-                        g_gw_seen_name, (g_last_match_name[0] != '-') ? g_last_match_name : g_tbl_sample);
+                        "N:%u H:%d E:%d S:%s M:%s",
+                        (unsigned)g_tbl_count, (int)g_last_ret_hdl,
+                        g_last_ret_ent ? 1 : 0, g_gw_seen_name,
+                        (g_last_match_name[0] != '-') ? g_last_match_name : g_tbl_sample);
     } else {
         sceClibSnprintf(g_dbg_line3, sizeof(g_dbg_line3),
                         "PLR:NULL PTS:%d N:%u", (int)g_points, (unsigned)g_tbl_count);
@@ -1126,9 +1130,10 @@ static void hook_wave_msg(void *hud, int wave_idx) {
 
 static const char *grant_err_msg(int rc) {
     if (rc == -2) return "NO WEP MGR";
-    if (rc == -3) return "SWAP WEP TO SYNC";
     if (rc == -4) return "DEF NAME NOT FOUND";
     if (rc == -5) return "GIVE RET NULL";
+    if (rc == -6) return "HASH ZERO";
+    if (rc == -7) return "NO ENT/HDL";
     return "GRANT FAILED";
 }
 
@@ -1181,11 +1186,11 @@ static void handle_controls(void) {
                 sceClibSnprintf(msg, sizeof(msg), "NEED %d PTS", (int)s->cost);
                 set_toast(msg, 90);
             } else {
-                int rc = try_grant_weapon(s->key, s->wep_id);
+                int rc = try_grant_weapon(s->key);
                 if (rc > 0) {
                     add_points(-s->cost, s->name);
                     char msg[48];
-                    sceClibSnprintf(msg, sizeof(msg), "%s EQUIPPED", s->name);
+                    sceClibSnprintf(msg, sizeof(msg), "%s GRANTED", s->name);
                     set_toast(msg, 110);
                 } else {
                     set_toast(grant_err_msg(rc), 120);
@@ -1273,7 +1278,7 @@ static void hook_hostiles_update(void *mgr) {
         g_box_ticks--;
         if (g_box_ticks == 0) {
             const BoxEntry *won = &g_box_pool[g_box_result_idx];
-            int rc = try_grant_weapon(won->key, won->id);
+            int rc = try_grant_weapon(won->key);
             if (rc > 0) {
                 g_box_show_ticks = 180;
                 sceClibSnprintf(g_box_roll_name, sizeof(g_box_roll_name), "%s", won->name);
