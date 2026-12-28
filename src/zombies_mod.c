@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <taihen.h>
 
-#include "round_tally.h"
+#include "../round_tally.h"
 
 /* ---- Verified PCSE00097 (patch eboot.bin) offsets ---- */
 #define OFF_FN_GET_HUD          0x006dfcu
