@@ -14,7 +14,8 @@
 #define OFF_FN_HOSTILES_UPDATE  0x07e804u
 #define OFF_FN_HOSTILES_RESET   0x07f2b4u
 #define OFF_FN_UNIFORM_MAT4     0x14affcu
-#define OFF_FN_SET_SLOT         0x1b15c4u /* 0x811b15c4: set_slot(slot_ptr, wep_id, init_flag) */
+#define OFF_FN_SET_SLOT         0x1b15c4u /* set_slot(desc_0x4c, item_def*, init_flag) */
+#define OFF_FN_GIVE_WEP         0x1dad08u /* give_wep(wep_mgr, a1, a2, desc_0x4c, flag) */
 #define OFF_FN_FE_ELEM_ALPHA    0x249064u
 
 /* Relocated MOVW/MOVT pairs */
@@ -22,6 +23,8 @@
 #define OFF_INS_PLAYER_MGR_MOVW 0x07e5bau /* r1 -> g_player_mgr (0x8207bda0) */
 #define OFF_INS_RENDER_CB_MOVW  0x13f06cu /* movw r7, #0x2a48 */
 #define OFF_INS_RENDER_CB_MOVT  0x13f07cu /* movt r7, #0x8193 */
+#define OFF_INS_ITEM_TBL_MOVW   0x37aeb2u /* movw r1, #0xa34c */
+#define OFF_INS_ITEM_TBL_MOVT   0x37aeb6u /* movt r1, #0x8194 */
 
 /* cShaderUniform descriptors inside *g_render_cb */
 #define RENDER_CB_OFF_CAM_DESC  0x246cu   /* g_mCamera */
@@ -47,15 +50,22 @@
 #define PMGR_ENTRY_PTR          0x000008u
 
 #define PLR_OFF_FLAGS           0x00033cu
+#define PLR_OFF_SUBOBJ          0x00056cu /* *(player + 0x56c) */
+#define SUBOBJ_OFF_WEP_MGR      0x001a64u /* *(subobj + 0x1a64) -> wep_mgr */
 #define PLR_OFF_VALID_PTR       0x000674u
 #define PLR_OFF_CUR_WEP         0x000a90u
-#define PLR_OFF_SLOT0           0x000b00u /* stride 0xC4; +0x04 = weapon ID, +0x00 = -1 */
+#define PLR_OFF_SLOT0           0x000b00u /* stride 0xC4; +0x04 = item_def* */
 #define PLR_OFF_SLOT1           0x000bc4u
 
 /* HUD offsets */
 #define HUD_OFF_HOSTILES_ROOT   0x010658u
 #define HUD_OFF_HOSTILES_WAVE   0x01077cu
 #define HUD_OFF_HOSTILES_DESC   0x0109fcu
+
+/* ItemTable layout (via 0x8137aeb2) */
+#define ITEM_TBL_OFF_COUNT      0x28u
+#define ITEM_TBL_OFF_ARRAY      0x2cu
+#define ITEM_DEF_STRIDE         0x2cu
 
 /* ---- Economy ---- */
 #define START_POINTS            500
@@ -66,10 +76,12 @@
 typedef void *(*fn_get_hud_t)(void *hud_mgr);
 typedef void  (*fn_hud_set_text_t)(void *elem, const char *str, int a2, int localize);
 typedef void  (*fn_fe_elem_alpha_t)(void *elem, float alpha);
-typedef void *(*fn_set_slot_t)(void *slot_ptr, int32_t wep_id, int32_t init_flag);
+typedef void *(*fn_set_slot_t)(void *desc, const void *item_def, int32_t init_flag);
+typedef void *(*fn_give_wep_t)(void *wep_mgr, int32_t a1, int32_t a2, const void *desc, int32_t flag);
 
 typedef struct {
     int32_t     wep_id;
+    const char *key;
     const char *name;
     int32_t     cost;
     uint8_t     is_box;
@@ -77,60 +89,61 @@ typedef struct {
     float       sx, sy, sz;
 } BakedWallSpot;
 
-/* Ground-floor upright surfaces only (matches bake_wall_chalk_v6.py) */
+/* Ground-floor upright surfaces only (matches bake_wall_chalk_v7.py) */
 static const BakedWallSpot g_baked_spots[] = {
     /* p_jun_ammo_crate -> Mystery Box ('? 950') */
-    {  0, "MYSTERY BOX", 950, 1,  36.770f, -31.790f, -2.350f,  2.250f, 4.740f, 1.970f }, /* 0x19bf9be */
-    {  0, "MYSTERY BOX", 950, 1,  26.510f,   3.000f, -2.600f,  1.680f, 4.210f, 1.470f }, /* 0x231e49e */
-    {  0, "MYSTERY BOX", 950, 1,  -0.210f,  15.570f, -2.550f,  1.810f, 4.210f, 1.470f }, /* 0x28ec7fe */
+    {  0, "",         "MYSTERY BOX", 950, 1,  36.770f, -31.790f, -2.350f,  2.250f, 4.740f, 1.970f },
+    {  0, "",         "MYSTERY BOX", 950, 1,  26.510f,   3.000f, -2.600f,  1.680f, 4.210f, 1.470f },
+    {  0, "",         "MYSTERY BOX", 950, 1,  -0.210f,  15.570f, -2.550f,  1.810f, 4.210f, 1.470f },
 
     /* jun_art_door_wood_heavy -> STAKEOUT 1500 */
-    { 16, "STAKEOUT",   1500, 0,  30.450f, -14.550f, -2.030f,  1.620f, 0.000f, 2.570f }, /* 0x1c4da1e */
-    { 16, "STAKEOUT",   1500, 0,  32.130f,  -9.650f, -1.990f,  1.640f, 0.050f, 2.570f }, /* 0x23434de */
-    { 16, "STAKEOUT",   1500, 0,  35.840f,  -5.240f, -1.520f,  0.050f, 2.470f, 3.540f }, /* 0x2349b3e */
-    { 16, "STAKEOUT",   1500, 0,  23.950f, -14.650f, -2.020f,  1.450f, 0.090f, 2.600f }, /* 0x2a8545e */
-    { 16, "STAKEOUT",   1500, 0,   6.780f, -19.670f, -2.020f,  3.290f, 2.930f, 2.600f }, /* 0x1f3fc5e */
-    { 16, "STAKEOUT",   1500, 0,  12.660f,  27.890f, -1.950f,  1.530f, 6.410f, 2.600f }, /* 0x225409e */
+    { 16, "stakeout", "STAKEOUT",   1500, 0,  30.450f, -14.550f, -2.030f,  1.620f, 0.000f, 2.570f },
+    { 16, "stakeout", "STAKEOUT",   1500, 0,  32.130f,  -9.650f, -1.990f,  1.640f, 0.050f, 2.570f },
+    { 16, "stakeout", "STAKEOUT",   1500, 0,  35.840f,  -5.240f, -1.520f,  0.050f, 2.470f, 3.540f },
+    { 16, "stakeout", "STAKEOUT",   1500, 0,  23.950f, -14.650f, -2.020f,  1.450f, 0.090f, 2.600f },
+    { 16, "stakeout", "STAKEOUT",   1500, 0,   6.780f, -19.670f, -2.020f,  3.290f, 2.930f, 2.600f },
+    { 16, "stakeout", "STAKEOUT",   1500, 0,  12.660f,  27.890f, -1.950f,  1.530f, 6.410f, 2.600f },
 
     /* eb_art_door_wood_white -> MP5K 1000 */
-    { 12, "MP5K",       1000, 0,  44.130f, -33.840f, -0.960f,  0.000f, 1.350f, 2.760f }, /* 0x1a39c5e */
-    { 12, "MP5K",       1000, 0,  12.560f, -12.270f, -2.020f,  0.000f, 1.070f, 2.590f }, /* 0x1c8e57e */
-    { 12, "MP5K",       1000, 0,  13.280f, -16.260f, -2.020f,  1.490f, 3.470f, 2.460f }, /* 0x1cf151e */
-    { 12, "MP5K",       1000, 0,   8.090f, -39.050f, -3.160f,  0.000f, 1.190f, 2.350f }, /* 0x1f1175e */
-    { 12, "MP5K",       1000, 0,  -4.580f,  -6.460f, -1.110f,  0.000f, 1.270f, 2.620f }, /* 0x289267e */
-    { 12, "MP5K",       1000, 0,  19.500f, -16.260f, -2.020f,  1.500f, 3.470f, 2.460f }, /* 0x2a92d3e */
+    { 12, "mp5",      "MP5K",       1000, 0,  44.130f, -33.840f, -0.960f,  0.000f, 1.350f, 2.760f },
+    { 12, "mp5",      "MP5K",       1000, 0,  12.560f, -12.270f, -2.020f,  0.000f, 1.070f, 2.590f },
+    { 12, "mp5",      "MP5K",       1000, 0,  13.280f, -16.260f, -2.020f,  1.490f, 3.470f, 2.460f },
+    { 12, "mp5",      "MP5K",       1000, 0,   8.090f, -39.050f, -3.160f,  0.000f, 1.190f, 2.350f },
+    { 12, "mp5",      "MP5K",       1000, 0,  -4.580f,  -6.460f, -1.110f,  0.000f, 1.270f, 2.620f },
+    { 12, "mp5",      "MP5K",       1000, 0,  19.500f, -16.260f, -2.020f,  1.500f, 3.470f, 2.460f },
 
     /* rus_art_metal_rollup -> AK-47 1500 */
-    { 10, "AK-47",      1500, 0,  37.210f, -18.160f, -1.400f,  7.670f, 7.220f, 3.820f }, /* 0x1c26a9e */
-    { 10, "AK-47",      1500, 0,  35.330f, -12.420f, -1.400f, 11.440f, 4.260f, 3.820f }, /* 0x1c6731e */
-    { 10, "AK-47",      1500, 0,  13.400f, -35.660f, -1.630f,  5.590f, 1.910f, 3.530f }, /* 0x207d7fe */
-    { 10, "AK-47",      1500, 0,  21.580f,  15.820f, -1.560f,  7.630f, 7.980f, 3.380f }, /* 0x21f187e */
-    { 10, "AK-47",      1500, 0,  15.550f,  19.610f, -1.960f, 10.770f, 0.010f, 2.590f }, /* 0x224529e */
+    { 10, "ak47",     "AK-47",      1500, 0,  37.210f, -18.160f, -1.400f,  7.670f, 7.220f, 3.820f },
+    { 10, "ak47",     "AK-47",      1500, 0,  35.330f, -12.420f, -1.400f, 11.440f, 4.260f, 3.820f },
+    { 10, "ak47",     "AK-47",      1500, 0,  13.400f, -35.660f, -1.630f,  5.590f, 1.910f, 3.530f },
+    { 10, "ak47",     "AK-47",      1500, 0,  21.580f,  15.820f, -1.560f,  7.630f, 7.980f, 3.380f },
+    { 10, "ak47",     "AK-47",      1500, 0,  15.550f,  19.610f, -1.960f, 10.770f, 0.010f, 2.590f },
 };
 #define NUM_BAKED_SPOTS ((int)(sizeof(g_baked_spots) / sizeof(g_baked_spots[0])))
 
 typedef struct {
     int32_t     id;
+    const char *key;
     const char *name;
 } BoxEntry;
 
 static const BoxEntry g_box_pool[] = {
-    {  6, "COMMANDO"        },
-    {  7, "GALIL"           },
-    { 10, "AK-47"           },
-    { 11, "FAMAS"           },
-    { 15, "PP90"            },
-    { 17, "SPAS-12"         },
-    { 18, "STRIKER"         },
-    { 19, "RPK"             },
-    { 20, "M60"             },
-    { 21, "STONER63"        },
-    { 22, "L96A1"           },
-    { 23, "DRAGUNOV"        },
-    { 25, "CHINA LAKE"      },
-    { 26, "RPG"             },
-    { 28, "BALLISTIC KNIFE" },
-    { 30, "CROSSBOW"        },
+    {  6, "commando",  "COMMANDO"        },
+    {  7, "galil",     "GALIL"           },
+    { 10, "ak47",      "AK-47"           },
+    { 11, "famas",     "FAMAS"           },
+    { 15, "pp90",      "PP90"            },
+    { 17, "spas",      "SPAS-12"         },
+    { 18, "striker",   "STRIKER"         },
+    { 19, "rpk",       "RPK"             },
+    { 20, "m60",       "M60"             },
+    { 21, "stoner",    "STONER63"        },
+    { 22, "l96",       "L96A1"           },
+    { 23, "dragunov",  "DRAGUNOV"        },
+    { 25, "chinalake", "CHINA LAKE"      },
+    { 26, "rpg",       "RPG"             },
+    { 28, "ballistic", "BALLISTIC KNIFE" },
+    { 30, "crossbow",  "CROSSBOW"        },
 };
 #define NUM_BOX_POOL ((int)(sizeof(g_box_pool) / sizeof(g_box_pool[0])))
 
@@ -187,19 +200,37 @@ static uintptr_t           g_seg0 = 0;
 static void              **g_hud_mgr_slot = 0;
 static uint8_t            *g_player_mgr = 0;
 static void              **g_render_cb_slot = 0;
+static uint8_t           **g_item_tbl_slot = 0;
 static int32_t             g_addrs_ready = 0;
 
 static fn_get_hud_t        g_get_hud = 0;
 static fn_hud_set_text_t   g_hud_set_text = 0;
 static fn_fe_elem_alpha_t  g_fe_elem_alpha = 0;
 static fn_set_slot_t       g_set_slot = 0;
+static fn_give_wep_t       g_give_wep = 0;
 
-static SceUID              g_hook_uid[5] = { -1, -1, -1, -1, -1 };
+static SceUID              g_hook_uid[6] = { -1, -1, -1, -1, -1, -1 };
 static tai_hook_ref_t      g_ref_update;
 static tai_hook_ref_t      g_ref_reset;
 static tai_hook_ref_t      g_ref_wave_msg;
 static tai_hook_ref_t      g_ref_uniform_mat4;
+static tai_hook_ref_t      g_ref_give_wep;
 static tai_hook_ref_t      g_ref_set_fb;
+
+/* Live capture from engine's own give_wep(0x811dad08) calls */
+static volatile int32_t    g_in_our_grant = 0;
+static volatile uint32_t   g_gw_hits = 0;
+static volatile uint32_t   g_gw_local_hits = 0;
+static volatile int32_t    g_gw_local_captured = 0;
+static volatile int32_t    g_gw_primary_locked = 0;
+static volatile int32_t    g_gw_r1 = 0;
+static volatile int32_t    g_gw_r2 = 0;
+static volatile int32_t    g_gw_d0 = -1;
+static volatile int32_t    g_gw_flag = 1;
+static char                g_gw_seen_name[24] = "-";
+static char                g_last_match_name[24] = "-";
+static char                g_tbl_sample[24] = "-";
+static uint32_t            g_tbl_count = 0;
 
 static volatile float      g_wvp[16];
 static volatile float      g_cam[16];
@@ -302,6 +333,46 @@ static int text_len_chars(const char *s) {
     int n = 0;
     while (s[n] && n < 63) n++;
     return n;
+}
+
+static char to_lower_alnum(char c) {
+    if (c >= 'A' && c <= 'Z') return (char)(c + 32);
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) return c;
+    return 0;
+}
+
+static int valid_def_str(const uint8_t *s, char *out, int out_sz) {
+    int n = 0;
+    while (n < 31 && s[n] != 0) {
+        uint8_t c = s[n];
+        if (c < 32u || c > 126u) return 0;
+        if (out && n < out_sz - 1) out[n] = (char)c;
+        n++;
+    }
+    if (out) out[n < out_sz ? n : out_sz - 1] = '\0';
+    return (n >= 2 && s[n] == 0) ? n : 0;
+}
+
+static int norm_contains(const char *hay, const char *needle) {
+    char nh[32], nn[32];
+    int hl = 0, nl = 0;
+    for (int i = 0; hay[i] && hl < 31; i++) {
+        char c = to_lower_alnum(hay[i]);
+        if (c) nh[hl++] = c;
+    }
+    for (int i = 0; needle[i] && nl < 31; i++) {
+        char c = to_lower_alnum(needle[i]);
+        if (c) nn[nl++] = c;
+    }
+    if (nl == 0 || hl < nl) return 0;
+    for (int i = 0; i <= hl - nl; i++) {
+        int ok = 1;
+        for (int j = 0; j < nl; j++) {
+            if (nh[i + j] != nn[j]) { ok = 0; break; }
+        }
+        if (ok) return 1;
+    }
+    return 0;
 }
 
 static uint32_t sample_tally_color(void) {
@@ -590,6 +661,55 @@ static void update_active_spot(void) {
     g_active_spot_idx = best_i;
 }
 
+static void *get_local_player(void) {
+    if (!g_player_mgr) return 0;
+    uint32_t idx = *(const volatile uint32_t *)(g_player_mgr + PMGR_OFF_LOCAL_IDX);
+    if (idx >= 8u) return 0;
+    const uint8_t *entry = g_player_mgr + PMGR_OFF_ARRAY + (idx * PMGR_ENTRY_STRIDE);
+    return *(void *const *)(entry + PMGR_ENTRY_PTR);
+}
+
+static void *get_wep_mgr(void *player) {
+    if (!player) return 0;
+    uint8_t *sub = *(uint8_t *const *)((uint8_t *)player + PLR_OFF_SUBOBJ);
+    if (!sub) return 0;
+    return *(void *const *)(sub + SUBOBJ_OFF_WEP_MGR);
+}
+
+static int is_player_valid(void *player) {
+    if (!player) return 0;
+    const uint8_t *p = (const uint8_t *)player;
+    uint32_t flags = *(const volatile uint32_t *)(p + PLR_OFF_FLAGS);
+    if ((flags & 1u) == 0u) return 0;
+    if (*(void *const *)(p + PLR_OFF_VALID_PTR) == 0) return 0;
+    return 1;
+}
+
+/* Capture live give_wep(0x811dad08) call signature from engine */
+static void *hook_give_wep(void *wep_mgr, int32_t a1, int32_t a2, const void *desc, int32_t flag) {
+    if (!g_in_our_grant && wep_mgr && a1 >= 0 && a1 < 7 && desc) {
+        g_gw_hits++;
+        void *local_mgr = get_wep_mgr(get_local_player());
+        if (local_mgr && wep_mgr == local_mgr) {
+            g_gw_local_hits++;
+            const int32_t *dw = (const int32_t *)desc;
+            const uint8_t *def_ptr = (const uint8_t *)dw[1];
+            if (!g_gw_primary_locked || a1 == 0) {
+                g_gw_r1 = a1;
+                g_gw_r2 = a2;
+                g_gw_d0 = dw[0];
+                g_gw_flag = flag;
+                g_gw_local_captured = 1;
+                if (a1 == 0) g_gw_primary_locked = 1;
+            }
+            if (def_ptr) {
+                valid_def_str(def_ptr, g_gw_seen_name, (int)sizeof(g_gw_seen_name));
+            }
+        }
+    }
+    return TAI_CONTINUE(void *, g_ref_give_wep, wep_mgr, a1, a2, desc, flag);
+}
+
 static void hook_uniform_mat4(void *uniform, const float *mat, void *cb) {
     if (g_in_hostiles && g_render_cb_slot && uniform && mat) {
         uint8_t *rcb = (uint8_t *)(*g_render_cb_slot);
@@ -788,46 +908,79 @@ static void resolve_game_addrs(void *mgr) {
 
     uintptr_t rcb_slot = decode_movw_movt_pair(g_seg0 + OFF_INS_RENDER_CB_MOVW,
                                                g_seg0 + OFF_INS_RENDER_CB_MOVT, 7u);
+    uintptr_t it_slot  = decode_movw_movt_pair(g_seg0 + OFF_INS_ITEM_TBL_MOVW,
+                                               g_seg0 + OFF_INS_ITEM_TBL_MOVT, 1u);
+
     g_render_cb_slot = (void **)rcb_slot;
-
-    g_hud_mgr_slot  = (void **)hud_slot;
-    g_player_mgr    = (uint8_t *)plr_mgr;
-    g_get_hud       = (fn_get_hud_t)(g_seg0 + OFF_FN_GET_HUD + 1u);
-    g_hud_set_text  = (fn_hud_set_text_t)(g_seg0 + OFF_FN_HUD_SET_TEXT + 1u);
-    g_fe_elem_alpha = (fn_fe_elem_alpha_t)(g_seg0 + OFF_FN_FE_ELEM_ALPHA + 1u);
-    g_set_slot      = (fn_set_slot_t)(g_seg0 + OFF_FN_SET_SLOT + 1u);
-    g_addrs_ready   = 1;
+    g_item_tbl_slot  = (uint8_t **)it_slot;
+    g_hud_mgr_slot   = (void **)hud_slot;
+    g_player_mgr     = (uint8_t *)plr_mgr;
+    g_get_hud        = (fn_get_hud_t)(g_seg0 + OFF_FN_GET_HUD + 1u);
+    g_hud_set_text   = (fn_hud_set_text_t)(g_seg0 + OFF_FN_HUD_SET_TEXT + 1u);
+    g_fe_elem_alpha  = (fn_fe_elem_alpha_t)(g_seg0 + OFF_FN_FE_ELEM_ALPHA + 1u);
+    g_set_slot       = (fn_set_slot_t)(g_seg0 + OFF_FN_SET_SLOT + 1u);
+    g_give_wep       = (fn_give_wep_t)(g_seg0 + OFF_FN_GIVE_WEP + 1u);
+    g_addrs_ready    = 1;
 }
 
-static void *get_local_player(void) {
-    if (!g_player_mgr) return 0;
-    uint32_t idx = *(const volatile uint32_t *)(g_player_mgr + PMGR_OFF_LOCAL_IDX);
-    if (idx >= 8u) return 0;
-    const uint8_t *entry = g_player_mgr + PMGR_OFF_ARRAY + (idx * PMGR_ENTRY_STRIDE);
-    return *(void *const *)(entry + PMGR_ENTRY_PTR);
+static const void *find_item_def(const char *key) {
+    if (!g_item_tbl_slot || !key || !key[0]) return 0;
+    const uint8_t *tbl = *g_item_tbl_slot;
+    if (!tbl) return 0;
+    uint32_t cnt = *(const volatile uint32_t *)(tbl + ITEM_TBL_OFF_COUNT);
+    const uint8_t *arr = *(const uint8_t *const *)(tbl + ITEM_TBL_OFF_ARRAY);
+    g_tbl_count = cnt;
+    if (!arr || cnt == 0u || cnt > 2048u) return 0;
+
+    const void *best_def = 0;
+    int best_score = 9999;
+    char nm[32];
+
+    for (uint32_t i = 0; i < cnt; i++) {
+        const uint8_t *ent = arr + (i * ITEM_DEF_STRIDE);
+        int len = valid_def_str(ent, nm, (int)sizeof(nm));
+        if (len == 0) continue;
+        if (i == 0u) sceClibSnprintf(g_tbl_sample, sizeof(g_tbl_sample), "%s", nm);
+        if (!norm_contains(nm, key)) continue;
+
+        int score = len;
+        if (norm_contains(nm, "ai"))     score += 100;
+        if (norm_contains(nm, "sentry")) score += 100;
+        if (norm_contains(nm, "turret")) score += 100;
+        if (norm_contains(nm, "care"))   score += 100;
+        if (norm_contains(nm, "prop"))   score += 100;
+        if (score < best_score) {
+            best_score = score;
+            best_def = (const void *)ent;
+            sceClibSnprintf(g_last_match_name, sizeof(g_last_match_name), "%s", nm);
+        }
+    }
+    return best_def;
 }
 
-static int is_player_valid(void *player) {
-    if (!player) return 0;
-    const uint8_t *p = (const uint8_t *)player;
-    uint32_t flags = *(const volatile uint32_t *)(p + PLR_OFF_FLAGS);
-    if ((flags & 1u) == 0u) return 0;
-    if (*(void *const *)(p + PLR_OFF_VALID_PTR) == 0) return 0;
-    return 1;
-}
-
-/* Uses real engine setter 0x811b15c4: slot+0x00=-1, slot+0x04=wep_id, floats=1.0f, init=1 */
-static int try_grant_weapon(int32_t wep_id) {
-    if (!g_set_slot) return 0;
+/* Returns 1 on success, or negative code for exact failure toast */
+static int try_grant_weapon(const char *key, int32_t wep_id) {
+    if (!g_set_slot || !g_give_wep) return -1;
     void *player = get_local_player();
-    if (!player) return 0;
-    uint8_t *p = (uint8_t *)player;
-    uint32_t flags = *(const volatile uint32_t *)(p + PLR_OFF_FLAGS);
-    if ((flags & 0x20u) == 0u) return 0;
+    void *wep_mgr = get_wep_mgr(player);
+    if (!wep_mgr) return -2;
+    if (!g_gw_local_captured) return -3;
 
-    void *slot0 = (void *)(p + PLR_OFF_SLOT0);
-    g_set_slot(slot0, wep_id, 1);
-    return 1;
+    const void *def = find_item_def(key);
+    if (!def) return -4;
+
+    uint32_t desc[24];
+    for (int i = 0; i < 24; i++) desc[i] = 0u;
+    g_set_slot(desc, def, 1);
+    if (g_gw_d0 >= 0 && g_gw_d0 < 47) {
+        desc[0] = (uint32_t)wep_id;
+    }
+
+    g_in_our_grant = 1;
+    void *ret = g_give_wep(wep_mgr, g_gw_r1, g_gw_r2, desc, g_gw_flag ? 1 : 0);
+    g_in_our_grant = 0;
+
+    return ret ? 1 : -5;
 }
 
 static void set_toast(const char *text, int frames) {
@@ -866,17 +1019,15 @@ static void render_hud_now(void *hud) {
 static void update_debug_strings(void *mgr, void *player) {
     const uint8_t *m = (const uint8_t *)mgr;
     int32_t st  = *(const volatile int32_t *)(m + MGR_OFF_STATE);
-    int32_t fl  = (int32_t)(*(const volatile uint8_t *)(m + MGR_OFF_ACTIVE_FLAG));
     int32_t w   = *(const volatile int32_t *)(m + MGR_OFF_WAVE_IDX);
     int32_t tk  = *(const volatile int32_t *)(m + MGR_OFF_TOTAL_KILLS);
-    int32_t wk  = *(const volatile int32_t *)(m + MGR_OFF_WAVE_KILLS);
-    int32_t wt  = *(const volatile int32_t *)(m + MGR_OFF_WAVE_TARGET);
     int32_t alv = *(const volatile int32_t *)(m + MGR_OFF_ALIVE);
 
     sceClibSnprintf(g_dbg_line1, sizeof(g_dbg_line1),
-                    "ST:%d F:%d W:%d R:%d K:%d WK:%d/%d A:%d",
-                    (int)st, (int)fl, (int)w, (int)g_display_round,
-                    (int)tk, (int)wk, (int)wt, (int)alv);
+                    "R:%d W:%d K:%d A:%d GW:%u/%u %d,%d,%d",
+                    (int)g_display_round, (int)w, (int)tk, (int)alv,
+                    (unsigned)g_gw_hits, (unsigned)g_gw_local_hits,
+                    (int)g_gw_r1, (int)g_gw_r2, (int)g_gw_d0);
 
     if (g_cam_valid) {
         float cam[16];
@@ -897,22 +1048,19 @@ static void update_debug_strings(void *mgr, void *player) {
                         xs, ys, zs, nn, ds);
     } else {
         sceClibSnprintf(g_dbg_line2, sizeof(g_dbg_line2),
-                        "WVP:%u CAM:%u RCB:%d SPOTS:%d",
-                        (unsigned)g_wvp_hits, (unsigned)g_cam_hits,
-                        g_render_cb_slot ? 1 : 0, NUM_BAKED_SPOTS);
+                        "ST:%d WVP:%u CAM:%u SPOTS:%d",
+                        (int)st, (unsigned)g_wvp_hits, (unsigned)g_cam_hits, NUM_BAKED_SPOTS);
     }
 
     if (player) {
-        const uint8_t *p = (const uint8_t *)player;
-        uint32_t pf = *(const volatile uint32_t *)(p + PLR_OFF_FLAGS);
-        int32_t s0_id = *(const volatile int32_t *)(p + PLR_OFF_SLOT0 + 4);
-        int32_t s1_id = *(const volatile int32_t *)(p + PLR_OFF_SLOT1 + 4);
+        uint32_t pf = *(const volatile uint32_t *)((const uint8_t *)player + PLR_OFF_FLAGS);
         sceClibSnprintf(g_dbg_line3, sizeof(g_dbg_line3),
-                        "FLG:%02X S0+4:%d S1+4:%d PTS:%d",
-                        (unsigned)(pf & 0xFFu), (int)s0_id, (int)s1_id, (int)g_points);
+                        "F:%02X N:%u S:%s M:%s",
+                        (unsigned)(pf & 0xFFu), (unsigned)g_tbl_count,
+                        g_gw_seen_name, (g_last_match_name[0] != '-') ? g_last_match_name : g_tbl_sample);
     } else {
         sceClibSnprintf(g_dbg_line3, sizeof(g_dbg_line3),
-                        "PLR:NULL PTS:%d", (int)g_points);
+                        "PLR:NULL PTS:%d N:%u", (int)g_points, (unsigned)g_tbl_count);
     }
 }
 
@@ -924,6 +1072,8 @@ static void hook_hostiles_reset(void *mgr) {
     g_active_spot_idx = -1;
     g_box_ticks = 0;
     g_box_show_ticks = 0;
+    g_gw_local_captured = 0;
+    g_gw_primary_locked = 0;
     g_match_reset_seen = 1;
 }
 
@@ -944,6 +1094,14 @@ static void hook_wave_msg(void *hud, int wave_idx) {
         add_points(ROUND_BONUS, b);
     }
     render_hud_now(hud);
+}
+
+static const char *grant_err_msg(int rc) {
+    if (rc == -2) return "NO WEP MGR";
+    if (rc == -3) return "SWAP WEP TO SYNC";
+    if (rc == -4) return "DEF NAME NOT FOUND";
+    if (rc == -5) return "GIVE RET NULL";
+    return "GRANT FAILED";
 }
 
 static void handle_controls(void) {
@@ -994,13 +1152,16 @@ static void handle_controls(void) {
                 char msg[32];
                 sceClibSnprintf(msg, sizeof(msg), "NEED %d PTS", (int)s->cost);
                 set_toast(msg, 90);
-            } else if (try_grant_weapon(s->wep_id)) {
-                add_points(-s->cost, s->name);
-                char msg[48];
-                sceClibSnprintf(msg, sizeof(msg), "%s EQUIPPED", s->name);
-                set_toast(msg, 110);
             } else {
-                set_toast("GRANT FAILED - NO CHARGE", 110);
+                int rc = try_grant_weapon(s->key, s->wep_id);
+                if (rc > 0) {
+                    add_points(-s->cost, s->name);
+                    char msg[48];
+                    sceClibSnprintf(msg, sizeof(msg), "%s EQUIPPED", s->name);
+                    set_toast(msg, 110);
+                } else {
+                    set_toast(grant_err_msg(rc), 120);
+                }
             }
         }
     }
@@ -1084,13 +1245,14 @@ static void hook_hostiles_update(void *mgr) {
         g_box_ticks--;
         if (g_box_ticks == 0) {
             const BoxEntry *won = &g_box_pool[g_box_result_idx];
-            int ok = try_grant_weapon(won->id);
-            g_box_show_ticks = 180;
-            sceClibSnprintf(g_box_roll_name, sizeof(g_box_roll_name), "%s", won->name);
-            if (ok) {
+            int rc = try_grant_weapon(won->key, won->id);
+            if (rc > 0) {
+                g_box_show_ticks = 180;
+                sceClibSnprintf(g_box_roll_name, sizeof(g_box_roll_name), "%s", won->name);
                 set_banner(won->name, 120);
             } else {
-                add_points(BOX_COST, "BOX FAIL - REFUNDED");
+                add_points(BOX_COST, grant_err_msg(rc));
+                set_toast(grant_err_msg(rc), 120);
             }
         } else if ((g_box_ticks > 20 && (g_box_ticks % 4) == 0) ||
                    (g_box_ticks <= 20 && (g_box_ticks % 8) == 0)) {
@@ -1137,7 +1299,8 @@ int module_start(SceSize argc, const void *args) {
     g_hook_uid[1] = taiHookFunctionOffset(&g_ref_reset,        info.modid, 0, OFF_FN_HOSTILES_RESET,  1, hook_hostiles_reset);
     g_hook_uid[2] = taiHookFunctionOffset(&g_ref_wave_msg,     info.modid, 0, OFF_FN_WAVE_MSG,        1, hook_wave_msg);
     g_hook_uid[3] = taiHookFunctionOffset(&g_ref_uniform_mat4, info.modid, 0, OFF_FN_UNIFORM_MAT4,    1, hook_uniform_mat4);
-    g_hook_uid[4] = taiHookFunctionImport(&g_ref_set_fb,       TAI_MAIN_MODULE,
+    g_hook_uid[4] = taiHookFunctionOffset(&g_ref_give_wep,     info.modid, 0, OFF_FN_GIVE_WEP,        1, hook_give_wep);
+    g_hook_uid[5] = taiHookFunctionImport(&g_ref_set_fb,       TAI_MAIN_MODULE,
                                           NID_LIB_DISPLAY_USER, NID_FN_SET_FRAMEBUF,
                                           hook_set_framebuf);
 
@@ -1151,6 +1314,7 @@ int module_stop(SceSize argc, const void *args) {
     if (g_hook_uid[1] >= 0) taiHookRelease(g_hook_uid[1], g_ref_reset);
     if (g_hook_uid[2] >= 0) taiHookRelease(g_hook_uid[2], g_ref_wave_msg);
     if (g_hook_uid[3] >= 0) taiHookRelease(g_hook_uid[3], g_ref_uniform_mat4);
-    if (g_hook_uid[4] >= 0) taiHookRelease(g_hook_uid[4], g_ref_set_fb);
+    if (g_hook_uid[4] >= 0) taiHookRelease(g_hook_uid[4], g_ref_give_wep);
+    if (g_hook_uid[5] >= 0) taiHookRelease(g_hook_uid[5], g_ref_set_fb);
     return SCE_KERNEL_STOP_SUCCESS;
 }
