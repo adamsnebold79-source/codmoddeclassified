@@ -9,13 +9,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
+        shell: bash
         env:
           VITASDK: /usr/local/vitasdk
           PATH: /usr/local/vitasdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         run: |
+          set +e
           rm -rf build && mkdir -p build && cd build
-          cmake -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" ..
-          make VERBOSE=1 -j$(nproc)
+          cmake -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" .. > ../build.log 2>&1
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            cat ../build.log
+            { echo "### CMake failed"; echo '```'; tail -n 40 ../build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit $RC
+          fi
+          make -j$(nproc) >> ../build.log 2>&1
+          RC=$?
+          cat ../build.log
+          if [ $RC -ne 0 ]; then
+            { echo "### Make failed"; echo '```'; grep -iE "error:|undefined reference|cannot find|fatal|no such file|exports" ../build.log || tail -n 40 ../build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit $RC
+          fi
       - name: Upload suprx
         uses: actions/upload-artifact@v4
         with:
