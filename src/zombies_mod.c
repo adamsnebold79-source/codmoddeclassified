@@ -14,6 +14,7 @@
 #define OFF_FN_HOSTILES_UPDATE  0x07e804u
 #define OFF_FN_HOSTILES_RESET   0x07f2b4u
 #define OFF_FN_UNIFORM_MAT4     0x14affcu
+#define OFF_FN_SET_SLOT         0x1b15c4u /* 0x811b15c4: set_slot(slot_ptr, wep_id, init_flag) */
 #define OFF_FN_FE_ELEM_ALPHA    0x249064u
 
 /* Relocated MOVW/MOVT pairs */
@@ -48,13 +49,8 @@
 #define PLR_OFF_FLAGS           0x00033cu
 #define PLR_OFF_VALID_PTR       0x000674u
 #define PLR_OFF_CUR_WEP         0x000a90u
-#define PLR_OFF_SLOT0_WEP       0x000b00u
-#define PLR_OFF_SLOT1_WEP       0x000bc4u
-
-/* HUD offsets */
-#define HUD_OFF_HOSTILES_ROOT   0x010658u
-#define HUD_OFF_HOSTILES_WAVE   0x01077cu
-#define HUD_OFF_HOSTILES_DESC   0x0109fcu
+#define PLR_OFF_SLOT0           0x000b00u /* stride 0xC4; +0x04 = weapon ID, +0x00 = -1 */
+#define PLR_OFF_SLOT1           0x000bc4u
 
 /* ---- Economy ---- */
 #define START_POINTS            500
@@ -65,6 +61,7 @@
 typedef void *(*fn_get_hud_t)(void *hud_mgr);
 typedef void  (*fn_hud_set_text_t)(void *elem, const char *str, int a2, int localize);
 typedef void  (*fn_fe_elem_alpha_t)(void *elem, float alpha);
+typedef void *(*fn_set_slot_t)(void *slot_ptr, int32_t wep_id, int32_t init_flag);
 
 typedef struct {
     int32_t     wep_id;
@@ -75,51 +72,35 @@ typedef struct {
     float       sx, sy, sz;
 } BakedWallSpot;
 
-/* Extracted from levels/MP_01_shared.spk (tiny trims/slivers & huge shells filtered out) */
+/* Ground-floor upright surfaces only (matches bake_wall_chalk_v6.py) */
 static const BakedWallSpot g_baked_spots[] = {
     /* p_jun_ammo_crate -> Mystery Box ('? 950') */
-    {  0, "MYSTERY BOX", 950, 1,  36.770f, -31.790f, -2.350f,   2.250f,  4.740f, 1.970f }, /* 0x19bf9be */
-    {  0, "MYSTERY BOX", 950, 1,  26.510f,   3.000f, -2.600f,   1.680f,  4.210f, 1.470f }, /* 0x231e49e */
-    {  0, "MYSTERY BOX", 950, 1,  -0.210f,  15.570f, -2.550f,   1.810f,  4.210f, 1.470f }, /* 0x28ec7fe */
+    {  0, "MYSTERY BOX", 950, 1,  36.770f, -31.790f, -2.350f,  2.250f, 4.740f, 1.970f }, /* 0x19bf9be */
+    {  0, "MYSTERY BOX", 950, 1,  26.510f,   3.000f, -2.600f,  1.680f, 4.210f, 1.470f }, /* 0x231e49e */
+    {  0, "MYSTERY BOX", 950, 1,  -0.210f,  15.570f, -2.550f,  1.810f, 4.210f, 1.470f }, /* 0x28ec7fe */
 
     /* jun_art_door_wood_heavy -> STAKEOUT 1500 */
-    { 16, "STAKEOUT",   1500, 0,  30.450f, -14.550f, -2.030f,   1.620f,  0.000f, 2.570f }, /* 0x1c4da1e */
-    { 16, "STAKEOUT",   1500, 0,  32.130f,  -9.650f, -1.990f,   1.640f,  0.050f, 2.570f }, /* 0x23434de */
-    { 16, "STAKEOUT",   1500, 0,  35.840f,  -5.240f, -1.520f,   0.050f,  2.470f, 3.540f }, /* 0x2349b3e */
-    { 16, "STAKEOUT",   1500, 0,  23.950f, -14.650f, -2.020f,   1.450f,  0.090f, 2.600f }, /* 0x2a8545e */
-    { 16, "STAKEOUT",   1500, 0,   6.780f, -19.670f, -2.020f,   3.290f,  2.930f, 2.600f }, /* 0x1f3fc5e */
-    { 16, "STAKEOUT",   1500, 0,  12.660f,  27.890f, -1.950f,   1.530f,  6.410f, 2.600f }, /* 0x225409e */
+    { 16, "STAKEOUT",   1500, 0,  30.450f, -14.550f, -2.030f,  1.620f, 0.000f, 2.570f }, /* 0x1c4da1e */
+    { 16, "STAKEOUT",   1500, 0,  32.130f,  -9.650f, -1.990f,  1.640f, 0.050f, 2.570f }, /* 0x23434de */
+    { 16, "STAKEOUT",   1500, 0,  35.840f,  -5.240f, -1.520f,  0.050f, 2.470f, 3.540f }, /* 0x2349b3e */
+    { 16, "STAKEOUT",   1500, 0,  23.950f, -14.650f, -2.020f,  1.450f, 0.090f, 2.600f }, /* 0x2a8545e */
+    { 16, "STAKEOUT",   1500, 0,   6.780f, -19.670f, -2.020f,  3.290f, 2.930f, 2.600f }, /* 0x1f3fc5e */
+    { 16, "STAKEOUT",   1500, 0,  12.660f,  27.890f, -1.950f,  1.530f, 6.410f, 2.600f }, /* 0x225409e */
 
-    /* jun_dec_storesign02 -> MP5K 1000 */
-    { 12, "MP5K",       1000, 0,  27.820f,  23.130f, -0.580f,   3.650f,  0.000f, 1.120f }, /* 0x1e6889e */
-    { 12, "MP5K",       1000, 0,  10.940f, -31.800f,  0.110f,   9.130f,  6.470f, 1.190f }, /* 0x1f59b5e */
-    { 12, "MP5K",       1000, 0,  18.530f, -32.530f,  3.260f,   3.720f,  0.290f, 0.620f }, /* 0x20b125e */
-    { 12, "MP5K",       1000, 0,  17.060f,  15.660f,  0.490f,  13.990f,  7.680f, 1.270f }, /* 0x228979e */
-    { 12, "MP5K",       1000, 0,  31.740f,   5.040f,  0.880f,   3.670f,  0.010f, 1.090f }, /* 0x234a9fe */
-    { 12, "MP5K",       1000, 0,   9.420f,  -1.040f, -0.800f,  15.370f,  0.540f, 4.930f }, /* 0x2884e1e */
-    { 12, "MP5K",       1000, 0,   4.960f,  17.500f,  0.210f,   6.350f, 15.960f, 2.920f }, /* 0x29237be */
-
-    /* jun_dec_storesign04 -> SPAS-12 / AK-47 1500 */
-    { 17, "SPAS-12",    1500, 0,  25.780f,   2.880f,  1.270f,   0.000f,  3.230f, 0.660f }, /* 0x2346cfe */
-    { 10, "AK-47",      1500, 0,  16.960f,  -0.850f,  0.050f,   2.090f,  0.130f, 0.630f }, /* 0x273093e */
-
-    /* jun_dec_storesign06 -> M16 1200 / MP5K 1000 */
-    {  8, "M16",        1200, 0,  32.740f,  -9.630f, -0.010f,   5.320f,  0.000f, 1.120f }, /* 0x2346f7e */
-    {  8, "M16",        1200, 0,  28.010f,  -9.630f,  1.130f,   2.720f,  0.000f, 1.080f }, /* 0x23501fe */
-    { 12, "MP5K",       1000, 0,  17.060f,   9.380f, -2.800f,   2.480f,  0.000f, 0.940f }, /* 0x23b175e */
-    { 12, "MP5K",       1000, 0,  17.060f,  -7.630f, -2.800f,   2.480f,  0.000f, 0.940f }, /* 0x2730bbe */
-    {  8, "M16",        1200, 0,  25.730f,  -9.630f,  1.130f,   1.840f,  0.000f, 1.080f }, /* 0x28c649e */
+    /* eb_art_door_wood_white -> MP5K 1000 */
+    { 12, "MP5K",       1000, 0,  44.130f, -33.840f, -0.960f,  0.000f, 1.350f, 2.760f }, /* 0x1a39c5e */
+    { 12, "MP5K",       1000, 0,  12.560f, -12.270f, -2.020f,  0.000f, 1.070f, 2.590f }, /* 0x1c8e57e */
+    { 12, "MP5K",       1000, 0,  13.280f, -16.260f, -2.020f,  1.490f, 3.470f, 2.460f }, /* 0x1cf151e */
+    { 12, "MP5K",       1000, 0,   8.090f, -39.050f, -3.160f,  0.000f, 1.190f, 2.350f }, /* 0x1f1175e */
+    { 12, "MP5K",       1000, 0,  -4.580f,  -6.460f, -1.110f,  0.000f, 1.270f, 2.620f }, /* 0x289267e */
+    { 12, "MP5K",       1000, 0,  19.500f, -16.260f, -2.020f,  1.500f, 3.470f, 2.460f }, /* 0x2a92d3e */
 
     /* rus_art_metal_rollup -> AK-47 1500 */
-    { 10, "AK-47",      1500, 0,  37.210f, -18.160f, -1.400f,   7.670f,  7.220f, 3.820f }, /* 0x1c26a9e */
-    { 10, "AK-47",      1500, 0,  35.330f, -12.420f, -1.400f,  11.440f,  4.260f, 3.820f }, /* 0x1c6731e */
-    { 10, "AK-47",      1500, 0,  13.400f, -35.660f, -1.630f,   5.590f,  1.910f, 3.530f }, /* 0x207d7fe */
-    { 10, "AK-47",      1500, 0,  21.580f,  15.820f, -1.560f,   7.630f,  7.980f, 3.380f }, /* 0x21f187e */
-    { 10, "AK-47",      1500, 0,  15.550f,  19.610f, -1.960f,  10.770f,  0.010f, 2.590f }, /* 0x224529e */
-
-    /* signs_roof -> M16 1200 */
-    {  8, "M16",        1200, 0,  -3.440f,  12.590f,  7.060f,   1.290f,  9.810f, 4.100f }, /* 0x24a03de */
-    {  8, "M16",        1200, 0,  44.520f, -30.470f, 10.710f,   1.150f,  7.690f, 2.030f }, /* 0x1ac979e */
+    { 10, "AK-47",      1500, 0,  37.210f, -18.160f, -1.400f,  7.670f, 7.220f, 3.820f }, /* 0x1c26a9e */
+    { 10, "AK-47",      1500, 0,  35.330f, -12.420f, -1.400f, 11.440f, 4.260f, 3.820f }, /* 0x1c6731e */
+    { 10, "AK-47",      1500, 0,  13.400f, -35.660f, -1.630f,  5.590f, 1.910f, 3.530f }, /* 0x207d7fe */
+    { 10, "AK-47",      1500, 0,  21.580f,  15.820f, -1.560f,  7.630f, 7.980f, 3.380f }, /* 0x21f187e */
+    { 10, "AK-47",      1500, 0,  15.550f,  19.610f, -1.960f, 10.770f, 0.010f, 2.590f }, /* 0x224529e */
 };
 #define NUM_BAKED_SPOTS ((int)(sizeof(g_baked_spots) / sizeof(g_baked_spots[0])))
 
@@ -206,6 +187,7 @@ static int32_t             g_addrs_ready = 0;
 static fn_get_hud_t        g_get_hud = 0;
 static fn_hud_set_text_t   g_hud_set_text = 0;
 static fn_fe_elem_alpha_t  g_fe_elem_alpha = 0;
+static fn_set_slot_t       g_set_slot = 0;
 
 static SceUID              g_hook_uid[5] = { -1, -1, -1, -1, -1 };
 static tai_hook_ref_t      g_ref_update;
@@ -220,8 +202,8 @@ static volatile int32_t    g_wvp_valid = 0;
 static volatile int32_t    g_cam_valid = 0;
 static volatile uint32_t   g_wvp_hits = 0;
 static volatile uint32_t   g_cam_hits = 0;
-static int32_t             g_mat_mode = 0;           /* 0..3 active mode */
-static int32_t             g_mat_mode_override = -1; /* -1 = AUTO */
+static int32_t             g_mat_mode = 0;
+static int32_t             g_mat_mode_override = -1;
 
 static volatile int32_t    g_in_hostiles = 0;
 static volatile int32_t    g_update_watchdog = 0;
@@ -489,14 +471,11 @@ static int in_mp01_bounds(float px, float py, float pz) {
 }
 
 static int pick_cam_mode(const float m[16]) {
-    if (g_mat_mode_override >= 0 && g_mat_mode_override < 4) {
-        return g_mat_mode_override;
-    }
+    if (g_mat_mode_override >= 0 && g_mat_mode_override < 4) return g_mat_mode_override;
     if (in_mp01_bounds(m[12], m[13], m[14])) return 0;
     float p1x, p1y, p1z;
     extract_cam_pos(m, g_mat_mode, &p1x, &p1y, &p1z);
     if (in_mp01_bounds(p1x, p1y, p1z)) return g_mat_mode;
-
     for (int mode = 0; mode < 4; mode++) {
         float px, py, pz;
         extract_cam_pos(m, mode, &px, &py, &pz);
@@ -579,14 +558,12 @@ static void update_active_spot(void) {
             nearest_i = i;
         }
 
-        if (abs_dz > 3.8f || d_xy2 > 10.24f) continue; /* > 3.2m XY or different floor */
+        if (abs_dz > 3.2f || d_xy2 > 10.24f) continue;
 
         float w_dz = dz * 0.5f;
         float score = fast_sqrt(d_xy2 + w_dz * w_dz);
-        if (score > 3.5f) continue;
-
-        /* Slight penalty for wide multi-bay shells so specific signs/doors/crates win ties */
-        if (s->sx > 6.5f || s->sy > 6.5f) score += 0.9f;
+        if (score > 3.4f) continue;
+        if (s->sx > 6.5f || s->sy > 6.5f) score += 0.8f;
 
         if (has_wvp) {
             int ok = 0;
@@ -700,7 +677,7 @@ static int hook_set_framebuf(const SceDisplayFrameBuf *pParam, int sync) {
             }
         }
 
-        /* 2. Centered buy prompt when standing by a baked chalk wall/door/shutter/ammo crate */
+        /* 2. Centered buy prompt when standing by a baked door/shutter/ammo crate */
         char prompt[64];
         uint32_t prompt_col = 0xFFF2F6FAu;
         prompt[0] = '\0';
@@ -813,6 +790,7 @@ static void resolve_game_addrs(void *mgr) {
     g_get_hud       = (fn_get_hud_t)(g_seg0 + OFF_FN_GET_HUD + 1u);
     g_hud_set_text  = (fn_hud_set_text_t)(g_seg0 + OFF_FN_HUD_SET_TEXT + 1u);
     g_fe_elem_alpha = (fn_fe_elem_alpha_t)(g_seg0 + OFF_FN_FE_ELEM_ALPHA + 1u);
+    g_set_slot      = (fn_set_slot_t)(g_seg0 + OFF_FN_SET_SLOT + 1u);
     g_addrs_ready   = 1;
 }
 
@@ -833,18 +811,17 @@ static int is_player_valid(void *player) {
     return 1;
 }
 
+/* Uses real engine setter 0x811b15c4: slot+0x00=-1, slot+0x04=wep_id, floats=1.0f, init=1 */
 static int try_grant_weapon(int32_t wep_id) {
+    if (!g_set_slot) return 0;
     void *player = get_local_player();
     if (!player) return 0;
     uint8_t *p = (uint8_t *)player;
     uint32_t flags = *(const volatile uint32_t *)(p + PLR_OFF_FLAGS);
     if ((flags & 0x20u) == 0u) return 0;
 
-    volatile int32_t *slot0 = (volatile int32_t *)(p + PLR_OFF_SLOT0_WEP);
-    int32_t old_id = *slot0;
-    if (old_id < 0 || old_id >= 47) return 0;
-
-    *slot0 = wep_id;
+    void *slot0 = (void *)(p + PLR_OFF_SLOT0);
+    g_set_slot(slot0, wep_id, 1);
     return 1;
 }
 
@@ -923,17 +900,14 @@ static void update_debug_strings(void *mgr, void *player) {
     if (player) {
         const uint8_t *p = (const uint8_t *)player;
         uint32_t pf = *(const volatile uint32_t *)(p + PLR_OFF_FLAGS);
-        int32_t a90 = *(const volatile int32_t *)(p + PLR_OFF_CUR_WEP);
-        int32_t s0  = *(const volatile int32_t *)(p + PLR_OFF_SLOT0_WEP);
-        int32_t s1  = *(const volatile int32_t *)(p + PLR_OFF_SLOT1_WEP);
+        int32_t s0_id = *(const volatile int32_t *)(p + PLR_OFF_SLOT0 + 4);
+        int32_t s1_id = *(const volatile int32_t *)(p + PLR_OFF_SLOT1 + 4);
         sceClibSnprintf(g_dbg_line3, sizeof(g_dbg_line3),
-                        "FLG:%02X A90:%d S0:%d S1:%d PTS:%d WVP:%u CAM:%u",
-                        (unsigned)(pf & 0xFFu), (int)a90, (int)s0, (int)s1,
-                        (int)g_points, (unsigned)g_wvp_hits, (unsigned)g_cam_hits);
+                        "FLG:%02X S0+4:%d S1+4:%d PTS:%d",
+                        (unsigned)(pf & 0xFFu), (int)s0_id, (int)s1_id, (int)g_points);
     } else {
         sceClibSnprintf(g_dbg_line3, sizeof(g_dbg_line3),
-                        "PLR:NULL PTS:%d WVP:%u CAM:%u",
-                        (int)g_points, (unsigned)g_wvp_hits, (unsigned)g_cam_hits);
+                        "PLR:NULL PTS:%d", (int)g_points);
     }
 }
 
@@ -981,7 +955,6 @@ static void handle_controls(void) {
             return;
         }
         if (pressed & SCE_CTRL_RIGHT) {
-            /* Cycle AUTO -> M0 -> M1 -> M2 -> M3 -> AUTO */
             static const char *mode_names[5] = {
                 "CAM: AUTO", "CAM: M0 COL/WLD", "CAM: M1 ROW/WLD",
                 "CAM: M2 COL/VIEW", "CAM: M3 ROW/VIEW"
@@ -1016,12 +989,13 @@ static void handle_controls(void) {
                 char msg[32];
                 sceClibSnprintf(msg, sizeof(msg), "NEED %d PTS", (int)s->cost);
                 set_toast(msg, 90);
-            } else {
-                int ok = try_grant_weapon(s->wep_id);
-                add_points(-s->cost, ok ? s->name : "BOUGHT (CHECK S0)");
+            } else if (try_grant_weapon(s->wep_id)) {
+                add_points(-s->cost, s->name);
                 char msg[48];
-                sceClibSnprintf(msg, sizeof(msg), "%s %s", s->name, ok ? "EQUIPPED" : "STAGED");
+                sceClibSnprintf(msg, sizeof(msg), "%s EQUIPPED", s->name);
                 set_toast(msg, 110);
+            } else {
+                set_toast("GRANT FAILED - NO CHARGE", 110);
             }
         }
     }
@@ -1108,7 +1082,11 @@ static void hook_hostiles_update(void *mgr) {
             int ok = try_grant_weapon(won->id);
             g_box_show_ticks = 180;
             sceClibSnprintf(g_box_roll_name, sizeof(g_box_roll_name), "%s", won->name);
-            set_banner(ok ? won->name : "BOX READY (CHECK S0)", 120);
+            if (ok) {
+                set_banner(won->name, 120);
+            } else {
+                add_points(BOX_COST, "BOX FAIL - REFUNDED");
+            }
         } else if ((g_box_ticks > 20 && (g_box_ticks % 4) == 0) ||
                    (g_box_ticks <= 20 && (g_box_ticks % 8) == 0)) {
             int show = (int)(next_rng() % NUM_BOX_POOL);
