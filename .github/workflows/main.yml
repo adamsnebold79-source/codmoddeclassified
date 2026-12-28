@@ -9,10 +9,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
+        env:
+          VITASDK: /usr/local/vitasdk
+          PATH: /usr/local/vitasdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         run: |
-          mkdir -p build && cd build
-          cmake ..
-          make -j$(nproc)
+          rm -rf build && mkdir -p build && cd build
+          cmake -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" ..
+          make VERBOSE=1 -j$(nproc)
       - name: Upload suprx
         uses: actions/upload-artifact@v4
         with:
