@@ -468,19 +468,21 @@ static void render_hud_now(void *hud) {
 
 static void scan_mgr_diffs(void *mgr) {
     if (!mgr || g_mgr_diff_count >= 80) return;
-    const uint32_t *cur = (const uint32_t *)mgr;
+    /* volatile prevents GCC from rewriting the copy loop into an unlinked memcpy call */
+    const volatile uint32_t *cur = (const volatile uint32_t *)mgr;
+    volatile uint32_t *snap = g_mgr_snap;
     if (!g_mgr_snap_ready) {
-        for (uint32_t i = 0; i < MGR_SCAN_WORDS; i++) g_mgr_snap[i] = cur[i];
+        for (uint32_t i = 0; i < MGR_SCAN_WORDS; i++) snap[i] = cur[i];
         g_mgr_snap_ready = 1;
         return;
     }
     for (uint32_t i = 0; i < MGR_SCAN_WORDS; i++) {
         uint32_t off = i * 4u;
         if (off == MGR_OFF_STATE || off == MGR_OFF_WAVE) continue;
-        uint32_t old_v = g_mgr_snap[i];
+        uint32_t old_v = snap[i];
         uint32_t new_v = cur[i];
         if (old_v != new_v) {
-            g_mgr_snap[i] = new_v;
+            snap[i] = new_v;
             if (old_v <= 500u && new_v <= 500u && g_mgr_diff_count < 80) {
                 char msg[96];
                 sceClibSnprintf(msg, sizeof(msg), "MGR +0x%03x: %u -> %u (w=%d)\n",
