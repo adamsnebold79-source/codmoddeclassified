@@ -52,6 +52,11 @@
 #define PLR_OFF_SLOT0           0x000b00u /* stride 0xC4; +0x04 = weapon ID, +0x00 = -1 */
 #define PLR_OFF_SLOT1           0x000bc4u
 
+/* HUD offsets */
+#define HUD_OFF_HOSTILES_ROOT   0x010658u
+#define HUD_OFF_HOSTILES_WAVE   0x01077cu
+#define HUD_OFF_HOSTILES_DESC   0x0109fcu
+
 /* ---- Economy ---- */
 #define START_POINTS            500
 #define KILL_POINTS             100
