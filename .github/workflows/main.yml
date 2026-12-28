@@ -14,22 +14,36 @@ jobs:
           VITASDK: /usr/local/vitasdk
           PATH: /usr/local/vitasdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         run: |
-          set +e
+          set -eo pipefail
+          MODLIB=$(
+            for a in "$VITASDK"/arm-vita-eabi/lib/lib*_stub.a "$VITASDK"/arm-vita-eabi/lib/lib*_stub_weak.a; do
+              [ -f "$a" ] || continue
+              if arm-vita-eabi-nm -g --defined-only "$a" 2>/dev/null | grep -Eq ' sceKernelGetModuleInfo$'; then
+                base=$(basename "$a" .a)
+                echo "${base#lib}"
+                break
+              fi
+            done
+          )
+          echo "Detected stub for sceKernelGetModuleInfo: ${MODLIB:-NONE}"
+          if [ -z "$MODLIB" ]; then
+            {
+              echo "### Stub not found for sceKernelGetModuleInfo"
+              echo '```'
+              for a in "$VITASDK"/arm-vita-eabi/lib/lib*_stub*.a; do
+                arm-vita-eabi-nm -g --defined-only "$a" 2>/dev/null | grep 'GetModuleInfo' | sed "s|^|$(basename "$a"): |" || true
+              done
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if ! grep -qw "$MODLIB" CMakeLists.txt; then
+            sed -i "s/SceLibKernel_stub/SceLibKernel_stub\n  ${MODLIB}/" CMakeLists.txt
+          fi
           rm -rf build && mkdir -p build && cd build
-          cmake -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" .. > ../build.log 2>&1
-          RC=$?
-          if [ $RC -ne 0 ]; then
-            cat ../build.log
-            { echo "### CMake failed"; echo '```'; tail -n 40 ../build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            exit $RC
-          fi
-          make -j$(nproc) >> ../build.log 2>&1
-          RC=$?
-          cat ../build.log
-          if [ $RC -ne 0 ]; then
-            { echo "### Make failed"; echo '```'; grep -iE "error:|undefined reference|cannot find|fatal|no such file|exports" ../build.log || tail -n 40 ../build.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            exit $RC
-          fi
+          cmake -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" ..
+          make -j$(nproc)
+          ls -la zombies_mod.suprx
       - name: Upload suprx
         uses: actions/upload-artifact@v4
         with:
