@@ -970,7 +970,7 @@ static int try_grant_weapon(const char *key, int32_t wep_id) {
     if (!def) return -4;
 
     uint32_t desc[24];
-    for (int i = 0; i < 24; i++) desc[i] = 0u;
+    for (int i = 0; i < 24; i++) ((volatile uint32_t *)desc)[i] = 0u;
     g_set_slot(desc, def, 1);
     if (g_gw_d0 >= 0 && g_gw_d0 < 47) {
         desc[0] = (uint32_t)wep_id;
