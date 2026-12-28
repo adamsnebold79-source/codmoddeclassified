@@ -13,20 +13,26 @@
 #define OFF_FN_HUD_SET_TEXT     0x03f6eeu
 #define OFF_FN_HOSTILES_UPDATE  0x07e804u
 #define OFF_FN_HOSTILES_RESET   0x07f2b4u
+#define OFF_FN_UNIFORM_MAT4     0x14affcu
 #define OFF_FN_FE_ELEM_ALPHA    0x249064u
 
-/* Relocated MOVW/MOVT pairs inside HostilesMgr */
+/* Relocated MOVW/MOVT pairs */
 #define OFF_INS_HUD_MGR_MOVW    0x07ebeau /* r0 -> &g_hud_mgr (0x8192e02c) */
 #define OFF_INS_PLAYER_MGR_MOVW 0x07e5bau /* r1 -> g_player_mgr (0x8207bda0) */
+#define OFF_INS_RENDER_CB_MOVW  0x13f06cu /* movw r7, #0x2a48 */
+#define OFF_INS_RENDER_CB_MOVT  0x13f07cu /* movt r7, #0x8193 */
+
+/* cShaderUniform descriptors inside *g_render_cb */
+#define RENDER_CB_OFF_CAM_DESC  0x246cu   /* g_mCamera */
+#define RENDER_CB_OFF_WVP_DESC  0x3530u   /* g_mWorldViewProjection */
 
 /* Display import (SceDisplayUser::sceDisplaySetFrameBuf) */
 #define NID_LIB_DISPLAY_USER    0x4FAACD11u
 #define NID_FN_SET_FRAMEBUF     0x7A410B64u
 
-/* HostilesMgr offsets (verified from eboot_unlock / eboot_final_offsets) */
+/* HostilesMgr offsets */
 #define MGR_OFF_STATE           0x00000cu
 #define MGR_OFF_ACTIVE_FLAG     0x0005ffu
-#define MGR_OFF_SPAWNED         0x000900u
 #define MGR_OFF_TOTAL_KILLS     0x000904u
 #define MGR_OFF_WAVE_IDX        0x000908u /* 0-based: 0 = Round 1, 1 = Round 2 */
 #define MGR_OFF_WAVE_TARGET     0x000910u
@@ -42,8 +48,8 @@
 #define PLR_OFF_FLAGS           0x00033cu
 #define PLR_OFF_VALID_PTR       0x000674u
 #define PLR_OFF_CUR_WEP         0x000a90u
-#define PLR_OFF_SLOT0_WEP       0x000b00u /* 0xafc + 4 */
-#define PLR_OFF_SLOT1_WEP       0x000bc4u /* 0xafc + 0xc4 + 4 */
+#define PLR_OFF_SLOT0_WEP       0x000b00u
+#define PLR_OFF_SLOT1_WEP       0x000bc4u
 
 /* HUD offsets */
 #define HUD_OFF_HOSTILES_ROOT   0x010658u
@@ -60,80 +66,90 @@ typedef void *(*fn_get_hud_t)(void *hud_mgr);
 typedef void  (*fn_hud_set_text_t)(void *elem, const char *str, int a2, int localize);
 typedef void  (*fn_fe_elem_alpha_t)(void *elem, float alpha);
 
-enum {
-    CHALK_PISTOL = 0,
-    CHALK_SMG,
-    CHALK_RIFLE,
-    CHALK_SHOTGUN,
-    CHALK_BOX
+typedef struct {
+    int32_t     wep_id;
+    const char *name;
+    int32_t     cost;
+    uint8_t     is_box;
+    float       x, y, z;
+    float       sx, sy, sz;
+} BakedWallSpot;
+
+/* Extracted from levels/MP_01_shared.spk (tiny trims/slivers & huge shells filtered out) */
+static const BakedWallSpot g_baked_spots[] = {
+    /* p_jun_ammo_crate -> Mystery Box ('? 950') */
+    {  0, "MYSTERY BOX", 950, 1,  36.770f, -31.790f, -2.350f,   2.250f,  4.740f, 1.970f }, /* 0x19bf9be */
+    {  0, "MYSTERY BOX", 950, 1,  26.510f,   3.000f, -2.600f,   1.680f,  4.210f, 1.470f }, /* 0x231e49e */
+    {  0, "MYSTERY BOX", 950, 1,  -0.210f,  15.570f, -2.550f,   1.810f,  4.210f, 1.470f }, /* 0x28ec7fe */
+
+    /* jun_art_door_wood_heavy -> STAKEOUT 1500 */
+    { 16, "STAKEOUT",   1500, 0,  30.450f, -14.550f, -2.030f,   1.620f,  0.000f, 2.570f }, /* 0x1c4da1e */
+    { 16, "STAKEOUT",   1500, 0,  32.130f,  -9.650f, -1.990f,   1.640f,  0.050f, 2.570f }, /* 0x23434de */
+    { 16, "STAKEOUT",   1500, 0,  35.840f,  -5.240f, -1.520f,   0.050f,  2.470f, 3.540f }, /* 0x2349b3e */
+    { 16, "STAKEOUT",   1500, 0,  23.950f, -14.650f, -2.020f,   1.450f,  0.090f, 2.600f }, /* 0x2a8545e */
+    { 16, "STAKEOUT",   1500, 0,   6.780f, -19.670f, -2.020f,   3.290f,  2.930f, 2.600f }, /* 0x1f3fc5e */
+    { 16, "STAKEOUT",   1500, 0,  12.660f,  27.890f, -1.950f,   1.530f,  6.410f, 2.600f }, /* 0x225409e */
+
+    /* jun_dec_storesign02 -> MP5K 1000 */
+    { 12, "MP5K",       1000, 0,  27.820f,  23.130f, -0.580f,   3.650f,  0.000f, 1.120f }, /* 0x1e6889e */
+    { 12, "MP5K",       1000, 0,  10.940f, -31.800f,  0.110f,   9.130f,  6.470f, 1.190f }, /* 0x1f59b5e */
+    { 12, "MP5K",       1000, 0,  18.530f, -32.530f,  3.260f,   3.720f,  0.290f, 0.620f }, /* 0x20b125e */
+    { 12, "MP5K",       1000, 0,  17.060f,  15.660f,  0.490f,  13.990f,  7.680f, 1.270f }, /* 0x228979e */
+    { 12, "MP5K",       1000, 0,  31.740f,   5.040f,  0.880f,   3.670f,  0.010f, 1.090f }, /* 0x234a9fe */
+    { 12, "MP5K",       1000, 0,   9.420f,  -1.040f, -0.800f,  15.370f,  0.540f, 4.930f }, /* 0x2884e1e */
+    { 12, "MP5K",       1000, 0,   4.960f,  17.500f,  0.210f,   6.350f, 15.960f, 2.920f }, /* 0x29237be */
+
+    /* jun_dec_storesign04 -> SPAS-12 / AK-47 1500 */
+    { 17, "SPAS-12",    1500, 0,  25.780f,   2.880f,  1.270f,   0.000f,  3.230f, 0.660f }, /* 0x2346cfe */
+    { 10, "AK-47",      1500, 0,  16.960f,  -0.850f,  0.050f,   2.090f,  0.130f, 0.630f }, /* 0x273093e */
+
+    /* jun_dec_storesign06 -> M16 1200 / MP5K 1000 */
+    {  8, "M16",        1200, 0,  32.740f,  -9.630f, -0.010f,   5.320f,  0.000f, 1.120f }, /* 0x2346f7e */
+    {  8, "M16",        1200, 0,  28.010f,  -9.630f,  1.130f,   2.720f,  0.000f, 1.080f }, /* 0x23501fe */
+    { 12, "MP5K",       1000, 0,  17.060f,   9.380f, -2.800f,   2.480f,  0.000f, 0.940f }, /* 0x23b175e */
+    { 12, "MP5K",       1000, 0,  17.060f,  -7.630f, -2.800f,   2.480f,  0.000f, 0.940f }, /* 0x2730bbe */
+    {  8, "M16",        1200, 0,  25.730f,  -9.630f,  1.130f,   1.840f,  0.000f, 1.080f }, /* 0x28c649e */
+
+    /* rus_art_metal_rollup -> AK-47 1500 */
+    { 10, "AK-47",      1500, 0,  37.210f, -18.160f, -1.400f,   7.670f,  7.220f, 3.820f }, /* 0x1c26a9e */
+    { 10, "AK-47",      1500, 0,  35.330f, -12.420f, -1.400f,  11.440f,  4.260f, 3.820f }, /* 0x1c6731e */
+    { 10, "AK-47",      1500, 0,  13.400f, -35.660f, -1.630f,   5.590f,  1.910f, 3.530f }, /* 0x207d7fe */
+    { 10, "AK-47",      1500, 0,  21.580f,  15.820f, -1.560f,   7.630f,  7.980f, 3.380f }, /* 0x21f187e */
+    { 10, "AK-47",      1500, 0,  15.550f,  19.610f, -1.960f,  10.770f,  0.010f, 2.590f }, /* 0x224529e */
+
+    /* signs_roof -> M16 1200 */
+    {  8, "M16",        1200, 0,  -3.440f,  12.590f,  7.060f,   1.290f,  9.810f, 4.100f }, /* 0x24a03de */
+    {  8, "M16",        1200, 0,  44.520f, -30.470f, 10.710f,   1.150f,  7.690f, 2.030f }, /* 0x1ac979e */
 };
+#define NUM_BAKED_SPOTS ((int)(sizeof(g_baked_spots) / sizeof(g_baked_spots[0])))
 
 typedef struct {
     int32_t     id;
     const char *name;
-    int32_t     cost;
-    uint8_t     shape;
-} WepEntry;
+} BoxEntry;
 
-/* Verified kWeapon_ IDs (0..46) */
-static const WepEntry g_wallbuys[] = {
-    {  1, "ASP",      500,  CHALK_PISTOL  },
-    { 12, "MP5K",     1000, CHALK_SMG     },
-    { 14, "AK74U",    1200, CHALK_SMG     },
-    {  8, "M16",      1200, CHALK_RIFLE   },
-    { 16, "STAKEOUT", 1500, CHALK_SHOTGUN },
-    { 17, "SPAS-12",  1500, CHALK_SHOTGUN },
-    {  7, "GALIL",    1500, CHALK_RIFLE   },
-    { 10, "AK-47",    1500, CHALK_RIFLE   },
-};
-#define NUM_WALLBUYS ((int)(sizeof(g_wallbuys) / sizeof(g_wallbuys[0])))
-
-static const WepEntry g_box_pool[] = {
-    {  6, "COMMANDO",        BOX_COST, CHALK_RIFLE   },
-    {  7, "GALIL",           BOX_COST, CHALK_RIFLE   },
-    { 10, "AK-47",           BOX_COST, CHALK_RIFLE   },
-    { 11, "FAMAS",           BOX_COST, CHALK_RIFLE   },
-    { 15, "PP90",            BOX_COST, CHALK_SMG     },
-    { 17, "SPAS-12",         BOX_COST, CHALK_SHOTGUN },
-    { 18, "STRIKER",         BOX_COST, CHALK_SHOTGUN },
-    { 19, "RPK",             BOX_COST, CHALK_RIFLE   },
-    { 20, "M60",             BOX_COST, CHALK_RIFLE   },
-    { 21, "STONER63",        BOX_COST, CHALK_RIFLE   },
-    { 22, "L96A1",           BOX_COST, CHALK_RIFLE   },
-    { 23, "DRAGUNOV",        BOX_COST, CHALK_RIFLE   },
-    { 25, "CHINA LAKE",      BOX_COST, CHALK_SHOTGUN },
-    { 26, "RPG",             BOX_COST, CHALK_RIFLE   },
-    { 28, "BALLISTIC KNIFE", BOX_COST, CHALK_PISTOL  },
-    { 30, "CROSSBOW",        BOX_COST, CHALK_SMG     },
+static const BoxEntry g_box_pool[] = {
+    {  6, "COMMANDO"        },
+    {  7, "GALIL"           },
+    { 10, "AK-47"           },
+    { 11, "FAMAS"           },
+    { 15, "PP90"            },
+    { 17, "SPAS-12"         },
+    { 18, "STRIKER"         },
+    { 19, "RPK"             },
+    { 20, "M60"             },
+    { 21, "STONER63"        },
+    { 22, "L96A1"           },
+    { 23, "DRAGUNOV"        },
+    { 25, "CHINA LAKE"      },
+    { 26, "RPG"             },
+    { 28, "BALLISTIC KNIFE" },
+    { 30, "CROSSBOW"        },
 };
 #define NUM_BOX_POOL ((int)(sizeof(g_box_pool) / sizeof(g_box_pool[0])))
 
-/* 24x9 chalk silhouettes (bit 23 = left, bit 0 = right) */
-static const uint32_t g_chalk_shapes[4][9] = {
-    /* CHALK_PISTOL */
-    {
-        0x000000u, 0x00FFC0u, 0x00FFF0u, 0x00FF80u,
-        0x00EC00u, 0x01C000u, 0x01C000u, 0x038000u, 0x000000u
-    },
-    /* CHALK_SMG */
-    {
-        0x000000u, 0x004400u, 0x3FFFE0u, 0x7FFF80u,
-        0x632600u, 0x060600u, 0x0C0700u, 0x000300u, 0x000000u
-    },
-    /* CHALK_RIFLE */
-    {
-        0x000000u, 0x00F020u, 0xFFFFFCu, 0xFFFF80u,
-        0xC33600u, 0x060600u, 0x0C0E00u, 0x000C00u, 0x000000u
-    },
-    /* CHALK_SHOTGUN */
-    {
-        0x000000u, 0x000000u, 0x0FFFFEu, 0x7FFFC0u,
-        0xFC0F00u, 0xE00000u, 0x000000u, 0x000000u, 0x000000u
-    }
-};
-
-/* 5x7 font: 0-9 (0..9), A-Z (10..35), ':' (36), '-' (37), '/' (38), '?' (39), '+' (40), '.' (41) */
-static const uint8_t g_font_5x7[42][7] = {
+/* 5x7 font: 0-9 (0..9), A-Z (10..35), : - / ? + . [ ] , (36..44) */
+static const uint8_t g_font_5x7[45][7] = {
     { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E }, /* 0 */
     { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E }, /* 1 */
     { 0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F }, /* 2 */
@@ -176,58 +192,107 @@ static const uint8_t g_font_5x7[42][7] = {
     { 0x0E, 0x11, 0x02, 0x04, 0x04, 0x00, 0x04 }, /* ? */
     { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00 }, /* + */
     { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C }, /* . */
+    { 0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E }, /* [ */
+    { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E }, /* ] */
+    { 0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08 }, /* , */
 };
 
-static uintptr_t          g_seg0 = 0;
-static void             **g_hud_mgr_slot = 0;
-static uint8_t           *g_player_mgr = 0;
-static int32_t            g_addrs_ready = 0;
+static uintptr_t           g_seg0 = 0;
+static void              **g_hud_mgr_slot = 0;
+static uint8_t            *g_player_mgr = 0;
+static void              **g_render_cb_slot = 0;
+static int32_t             g_addrs_ready = 0;
 
-static fn_get_hud_t       g_get_hud = 0;
-static fn_hud_set_text_t  g_hud_set_text = 0;
-static fn_fe_elem_alpha_t g_fe_elem_alpha = 0;
+static fn_get_hud_t        g_get_hud = 0;
+static fn_hud_set_text_t   g_hud_set_text = 0;
+static fn_fe_elem_alpha_t  g_fe_elem_alpha = 0;
 
-static SceUID             g_hook_uid[4] = { -1, -1, -1, -1 };
-static tai_hook_ref_t     g_ref_update;
-static tai_hook_ref_t     g_ref_reset;
-static tai_hook_ref_t     g_ref_wave_msg;
-static tai_hook_ref_t     g_ref_set_fb;
+static SceUID              g_hook_uid[5] = { -1, -1, -1, -1, -1 };
+static tai_hook_ref_t      g_ref_update;
+static tai_hook_ref_t      g_ref_reset;
+static tai_hook_ref_t      g_ref_wave_msg;
+static tai_hook_ref_t      g_ref_uniform_mat4;
+static tai_hook_ref_t      g_ref_set_fb;
 
-/* Render-shared state */
-static volatile int32_t   g_in_hostiles = 0;
-static volatile int32_t   g_update_watchdog = 0;
-static volatile int32_t   g_display_round = 1;
-static volatile uint32_t  g_round_pulse = 0;
-static uint32_t           g_tally_color = 0xFF14189Cu;
+static volatile float      g_wvp[16];
+static volatile float      g_cam[16];
+static volatile int32_t    g_wvp_valid = 0;
+static volatile int32_t    g_cam_valid = 0;
+static volatile uint32_t   g_wvp_hits = 0;
+static volatile uint32_t   g_cam_hits = 0;
+static int32_t             g_mat_mode = 0;           /* 0..3 active mode */
+static int32_t             g_mat_mode_override = -1; /* -1 = AUTO */
 
-static volatile int32_t   g_chalk_ticks = 0;
-static volatile int32_t   g_chalk_shape = CHALK_SMG;
-static char               g_chalk_label[48] = "";
+static volatile int32_t    g_in_hostiles = 0;
+static volatile int32_t    g_update_watchdog = 0;
+static volatile int32_t    g_display_round = 1;
+static volatile uint32_t   g_round_pulse = 0;
+static uint32_t            g_tally_color = 0xFF14189Cu;
 
-static volatile int32_t   g_debug_hud = 0;
-static char               g_dbg_line1[64] = "";
-static char               g_dbg_line2[64] = "";
+static volatile int32_t    g_active_spot_idx = -1;
+static volatile int32_t    g_nearest_spot_idx = -1;
+static volatile float      g_nearest_dist = 999.0f;
+static volatile int32_t    g_toast_ticks = 0;
+static char                g_toast_text[48] = "";
 
-/* Gameplay state */
-static int32_t            g_points = START_POINTS;
-static int32_t            g_match_active = 0;
-static int32_t            g_match_reset_seen = 0;
-static int32_t            g_prev_wave_idx = 0;
-static int32_t            g_prev_total_kills = 0;
-static int32_t            g_hud_dirty = 1;
-static uint32_t           g_tick = 0;
-static int32_t            g_banner_ticks = 0;
-static uint32_t           g_prev_btn = 0;
-static uint32_t           g_rng = 0x51A7C39Du;
-static char               g_banner[64] = "";
+static volatile int32_t    g_debug_hud = 0;
+static char                g_dbg_line1[64] = "";
+static char                g_dbg_line2[64] = "";
+static char                g_dbg_line3[64] = "";
 
-static int32_t            g_wb_idx = 1; /* default MP5K */
-static int32_t            g_box_ticks = 0;
-static int32_t            g_box_result_idx = 0;
+static int32_t             g_points = START_POINTS;
+static int32_t             g_match_active = 0;
+static int32_t             g_match_reset_seen = 0;
+static int32_t             g_prev_wave_idx = 0;
+static int32_t             g_prev_total_kills = 0;
+static int32_t             g_hud_dirty = 1;
+static uint32_t            g_tick = 0;
+static int32_t             g_banner_ticks = 0;
+static uint32_t            g_prev_btn = 0;
+static uint32_t            g_rng = 0x51A7C39Du;
+static char                g_banner[64] = "";
+
+static volatile int32_t    g_box_ticks = 0;
+static volatile int32_t    g_box_spot_idx = -1;
+static int32_t             g_box_result_idx = 0;
+static volatile int32_t    g_box_show_ticks = 0;
+static char                g_box_roll_name[32] = "";
 
 static uint32_t next_rng(void) {
     g_rng = g_rng * 1664525u + 1013904223u;
     return g_rng;
+}
+
+static float clampf(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static float fast_inv_sqrt(float x) {
+    if (x <= 1e-8f) return 0.0f;
+    union { float f; uint32_t u; } u;
+    u.f = x;
+    u.u = 0x5f3759dfu - (u.u >> 1);
+    float x2 = 0.5f * x;
+    u.f = u.f * (1.5f - x2 * u.f * u.f);
+    u.f = u.f * (1.5f - x2 * u.f * u.f);
+    return u.f;
+}
+
+static float fast_sqrt(float x) {
+    if (x <= 1e-8f) return 0.0f;
+    return x * fast_inv_sqrt(x);
+}
+
+static void fmt_f1(char *out, int out_sz, float v) {
+    int neg = 0;
+    if (!(v == v)) { sceClibSnprintf(out, out_sz, "NAN"); return; }
+    if (v < 0.0f) { neg = 1; v = -v; }
+    if (v > 99999.0f) v = 99999.0f;
+    int32_t scaled = (int32_t)(v * 10.0f + 0.5f);
+    if (neg) sceClibSnprintf(out, out_sz, "-%d.%d", (int)(scaled / 10), (int)(scaled % 10));
+    else     sceClibSnprintf(out, out_sz, "%d.%d",  (int)(scaled / 10), (int)(scaled % 10));
 }
 
 static int glyph_index(char c) {
@@ -240,7 +305,16 @@ static int glyph_index(char c) {
     if (c == '?') return 39;
     if (c == '+') return 40;
     if (c == '.') return 41;
+    if (c == '[') return 42;
+    if (c == ']') return 43;
+    if (c == ',') return 44;
     return -1;
+}
+
+static int text_len_chars(const char *s) {
+    int n = 0;
+    while (s[n] && n < 63) n++;
+    return n;
 }
 
 static uint32_t sample_tally_color(void) {
@@ -298,9 +372,7 @@ static void draw_rect_alpha(uint32_t *base, int pitch, int w, int h,
         if (y < 0 || y >= h) continue;
         uint32_t *row = base + y * pitch;
         for (int x = x0; x < x0 + rw; x++) {
-            if (x >= 0 && x < w) {
-                row[x] = blend_abgr(row[x], col, 0u);
-            }
+            if (x >= 0 && x < w) row[x] = blend_abgr(row[x], col, 0u);
         }
     }
 }
@@ -317,9 +389,7 @@ static void draw_tally_sprite(uint32_t *base, int pitch, int fb_w, int fb_h,
             if (px < 0 || px >= fb_w) continue;
             int sx = (x * TALLY_W) / dw;
             uint32_t sp = g_tally_abgr[sy * TALLY_W + sx];
-            if ((sp >> 24) != 0u) {
-                row[px] = blend_abgr(row[px], sp, boost);
-            }
+            if ((sp >> 24) != 0u) row[px] = blend_abgr(row[px], sp, boost);
         }
     }
 }
@@ -362,8 +432,9 @@ static void draw_group5(uint32_t *base, int pitch, int fb_w, int fb_h,
 }
 
 static void draw_glyph(uint32_t *base, int pitch, int fb_w, int fb_h,
-                       int x0, int y0, int gi, int scale, uint32_t col, uint32_t boost, int jag_on) {
-    if (gi < 0 || gi >= 42) return;
+                       int x0, int y0, int gi, int scale,
+                       uint32_t col, uint32_t boost, int jag_on) {
+    if (gi < 0 || gi >= 45) return;
     for (int ry = 0; ry < 7; ry++) {
         uint8_t bits = g_font_5x7[gi][ry];
         for (int rx = 0; rx < 5; rx++) {
@@ -392,82 +463,175 @@ static void draw_text_line(uint32_t *base, int pitch, int fb_w, int fb_h,
     }
 }
 
-static int text_len_chars(const char *s) {
-    int n = 0;
-    while (s[n] && n < 63) n++;
-    return n;
+static void extract_cam_pos(const float m[16], int mode, float *px, float *py, float *pz) {
+    if (mode == 0) {
+        *px = m[12]; *py = m[13]; *pz = m[14];
+    } else if (mode == 1) {
+        *px = m[3];  *py = m[7];  *pz = m[11];
+    } else if (mode == 2) {
+        float tx = m[12], ty = m[13], tz = m[14];
+        *px = -(m[0] * tx + m[1] * ty + m[2] * tz);
+        *py = -(m[4] * tx + m[5] * ty + m[6] * tz);
+        *pz = -(m[8] * tx + m[9] * ty + m[10] * tz);
+    } else {
+        float tx = m[3], ty = m[7], tz = m[11];
+        *px = -(m[0] * tx + m[4] * ty + m[8] * tz);
+        *py = -(m[1] * tx + m[5] * ty + m[9] * tz);
+        *pz = -(m[2] * tx + m[6] * ty + m[10] * tz);
+    }
 }
 
-static void draw_chalk_overlay(uint32_t *base, int pitch, int fb_w, int fb_h,
-                               int shape, const char *label, int ticks_left) {
-    /* Subtle chalk fade-out on last 20 frames */
-    uint32_t alpha_scale = (ticks_left < 20) ? (uint32_t)(ticks_left * 12) : 235u;
-    uint32_t chalk_col = (alpha_scale << 24) | 0x00F2F4F8u;
-    uint32_t box_col   = ((alpha_scale * 2u / 3u) << 24) | 0x00C8F4FFu;
-    uint32_t bg_col    = (((alpha_scale * 4u) / 9u) << 24) | 0x000A0A0Cu;
-    uint32_t shadow    = ((alpha_scale / 2u) << 24) | 0x00050505u;
+static int in_mp01_bounds(float px, float py, float pz) {
+    if (!(px == px && py == py && pz == pz)) return 0;
+    return (px >= -15.0f && px <= 60.0f &&
+            py >= -55.0f && py <= 40.0f &&
+            pz >= -6.0f  && pz <= 16.0f);
+}
 
-    int ps = (fb_h >= 480) ? 4 : 3; /* silhouette pixel scale */
-    int sw = 24 * ps;
-    int sh = 9 * ps;
-    int cx = fb_w / 2;
-    int y_top = fb_h - (fb_h / 4) - sh;
+static int pick_cam_mode(const float m[16]) {
+    if (g_mat_mode_override >= 0 && g_mat_mode_override < 4) {
+        return g_mat_mode_override;
+    }
+    if (in_mp01_bounds(m[12], m[13], m[14])) return 0;
+    float p1x, p1y, p1z;
+    extract_cam_pos(m, g_mat_mode, &p1x, &p1y, &p1z);
+    if (in_mp01_bounds(p1x, p1y, p1z)) return g_mat_mode;
 
-    int tscale = (fb_h >= 480) ? 2 : 1;
-    int tlen = text_len_chars(label);
-    int tw = tlen * (tscale * 6);
-    int box_w = (sw > tw ? sw : tw) + 28;
-    int box_h = sh + (tscale * 7) + 26;
-    int bx = cx - box_w / 2;
-    int by = y_top - 10;
+    for (int mode = 0; mode < 4; mode++) {
+        float px, py, pz;
+        extract_cam_pos(m, mode, &px, &py, &pz);
+        if (in_mp01_bounds(px, py, pz)) {
+            g_mat_mode = mode;
+            return mode;
+        }
+    }
+    return g_mat_mode;
+}
 
-    draw_rect_alpha(base, pitch, fb_w, fb_h, bx, by, box_w, box_h, bg_col);
-    draw_rect_alpha(base, pitch, fb_w, fb_h, bx, by, box_w, 2, box_col);
-    draw_rect_alpha(base, pitch, fb_w, fb_h, bx, by + box_h - 2, box_w, 2, box_col);
+static int wvp_screen_err2(const float wvp[16], float x, float y, float z, int *out_ok) {
+    float c3 = wvp[3]*wvp[3] + wvp[7]*wvp[7] + wvp[11]*wvp[11];
+    float r3 = wvp[12]*wvp[12] + wvp[13]*wvp[13] + wvp[14]*wvp[14];
+    int use_col = (c3 >= 0.25f && c3 <= 4.0f) || !(r3 >= 0.25f && r3 <= 4.0f);
+    float cx, cy, cw;
+    if (use_col) {
+        cx = wvp[0]*x + wvp[4]*y + wvp[8]*z  + wvp[12];
+        cy = wvp[1]*x + wvp[5]*y + wvp[9]*z  + wvp[13];
+        cw = wvp[3]*x + wvp[7]*y + wvp[11]*z + wvp[15];
+    } else {
+        cx = wvp[0]*x + wvp[1]*y + wvp[2]*z  + wvp[3];
+        cy = wvp[4]*x + wvp[5]*y + wvp[6]*z  + wvp[7];
+        cw = wvp[12]*x + wvp[13]*y + wvp[14]*z + wvp[15];
+    }
+    if (cw <= 0.1f) { *out_ok = 0; return 1000000; }
+    float nx = cx / cw;
+    float ny = cy / cw;
+    *out_ok = (nx >= -1.2f && nx <= 1.2f && ny >= -1.2f && ny <= 1.2f) ? 1 : 0;
+    int ix = (int)(nx * 100.0f);
+    int iy = (int)(ny * 100.0f);
+    return ix * ix + iy * iy;
+}
 
-    int gx = cx - sw / 2;
-    int gy = by + 8;
+static void update_active_spot(void) {
+    if (!g_cam_valid) {
+        g_active_spot_idx = -1;
+        g_nearest_spot_idx = -1;
+        g_nearest_dist = 999.0f;
+        return;
+    }
 
-    if (shape == CHALK_BOX) {
-        int qscale = (fb_h >= 480) ? 4 : 3;
-        int qx = cx - (5 * qscale) / 2;
-        int qy = gy + (sh - 7 * qscale) / 2;
-        draw_glyph(base, pitch, fb_w, fb_h, qx + 2, qy + 2, 39, qscale, shadow, 0u, 1);
-        draw_glyph(base, pitch, fb_w, fb_h, qx, qy, 39, qscale, chalk_col, 0u, 1);
-    } else if (shape >= 0 && shape < 4) {
-        for (int ry = 0; ry < 9; ry++) {
-            uint32_t bits = g_chalk_shapes[shape][ry];
-            for (int rx = 0; rx < 24; rx++) {
-                if ((bits & (1u << (23 - rx))) == 0u) continue;
-                for (int sy = 0; sy < ps; sy++) {
-                    for (int sx = 0; sx < ps; sx++) {
-                        int px = gx + rx * ps + sx;
-                        int py = gy + ry * ps + sy;
-                        /* Light chalk stipple texture */
-                        uint32_t h = (uint32_t)((px * 73u) ^ (py * 151u));
-                        uint32_t a = alpha_scale;
-                        if ((h & 7u) == 0u) a = (a * 3u) / 5u;
-                        uint32_t c = (a << 24) | 0x00F2F4F8u;
-                        put_px(base, pitch, fb_w, fb_h, px + 2, py + 2, shadow, 0u);
-                        put_px(base, pitch, fb_w, fb_h, px, py, c, 0u);
-                    }
-                }
+    float cam[16], wvp[16];
+    const volatile float *cams = g_cam;
+    const volatile float *wvps = g_wvp;
+    for (int i = 0; i < 16; i++) cam[i] = cams[i];
+    int has_wvp = g_wvp_valid;
+    if (has_wvp) {
+        for (int i = 0; i < 16; i++) wvp[i] = wvps[i];
+    }
+
+    int mode = pick_cam_mode(cam);
+    float px, py, pz;
+    extract_cam_pos(cam, mode, &px, &py, &pz);
+
+    int32_t nearest_i = -1;
+    float nearest_d = 999.0f;
+    int32_t best_i = -1;
+    float best_score = 999.0f;
+
+    for (int i = 0; i < NUM_BAKED_SPOTS; i++) {
+        const BakedWallSpot *s = &g_baked_spots[i];
+        float hx = s->sx * 0.5f;
+        float hy = s->sy * 0.5f;
+        float hz = s->sz * 0.5f;
+
+        float qx = clampf(px, s->x - hx, s->x + hx);
+        float qy = clampf(py, s->y - hy, s->y + hy);
+        float qz = clampf(pz, s->z - hz, s->z + hz);
+
+        float dx = px - qx;
+        float dy = py - qy;
+        float dz = pz - qz;
+        float abs_dz = (dz < 0.0f) ? -dz : dz;
+        float d_xy2 = dx * dx + dy * dy;
+        float d_raw = fast_sqrt(d_xy2 + dz * dz);
+
+        if (d_raw < nearest_d) {
+            nearest_d = d_raw;
+            nearest_i = i;
+        }
+
+        if (abs_dz > 3.8f || d_xy2 > 10.24f) continue; /* > 3.2m XY or different floor */
+
+        float w_dz = dz * 0.5f;
+        float score = fast_sqrt(d_xy2 + w_dz * w_dz);
+        if (score > 3.5f) continue;
+
+        /* Slight penalty for wide multi-bay shells so specific signs/doors/crates win ties */
+        if (s->sx > 6.5f || s->sy > 6.5f) score += 0.9f;
+
+        if (has_wvp) {
+            int ok = 0;
+            int err2 = wvp_screen_err2(wvp, s->x, s->y, s->z, &ok);
+            if (ok) {
+                score -= 0.45f;
+                if (err2 < 2500) score -= 0.25f;
             }
+        }
+
+        if (score < best_score) {
+            best_score = score;
+            best_i = i;
         }
     }
 
-    if (tlen > 0) {
-        int tx = cx - tw / 2;
-        int ty = gy + sh + 6;
-        draw_text_line(base, pitch, fb_w, fb_h, tx, ty, label, tscale, chalk_col);
+    g_nearest_spot_idx = nearest_i;
+    g_nearest_dist = nearest_d;
+    g_active_spot_idx = best_i;
+}
+
+static void hook_uniform_mat4(void *uniform, const float *mat, void *cb) {
+    if (g_in_hostiles && g_render_cb_slot && uniform && mat) {
+        uint8_t *rcb = (uint8_t *)(*g_render_cb_slot);
+        if (rcb) {
+            const volatile float *src = (const volatile float *)mat;
+            if (uniform == (void *)(rcb + RENDER_CB_OFF_WVP_DESC)) {
+                volatile float *dst = g_wvp;
+                for (int i = 0; i < 16; i++) dst[i] = src[i];
+                g_wvp_valid = 1;
+                g_wvp_hits++;
+            } else if (uniform == (void *)(rcb + RENDER_CB_OFF_CAM_DESC)) {
+                volatile float *dst = g_cam;
+                for (int i = 0; i < 16; i++) dst[i] = src[i];
+                g_cam_valid = 1;
+                g_cam_hits++;
+            }
+        }
     }
+    TAI_CONTINUE(void, g_ref_uniform_mat4, uniform, mat, cb);
 }
 
 static int hook_set_framebuf(const SceDisplayFrameBuf *pParam, int sync) {
     int32_t wd = g_update_watchdog;
-    if (wd > 0) {
-        g_update_watchdog = wd - 1;
-    }
+    if (wd > 0) g_update_watchdog = wd - 1;
 
     if (g_in_hostiles && wd > 0 && pParam && pParam->base && pParam->pixelformat == 0 &&
         pParam->width >= 200u && pParam->height >= 120u &&
@@ -478,6 +642,7 @@ static int hook_set_framebuf(const SceDisplayFrameBuf *pParam, int sync) {
         int fb_w = (int)pParam->width;
         int fb_h = (int)pParam->height;
 
+        /* 1. Bottom-left crimson round tally mark */
         int dh = (fb_h >= 480) ? TALLY_H : (TALLY_H * fb_h) / 544;
         if (dh < 40) dh = 40;
         int dw = (TALLY_W * dh) / TALLY_H;
@@ -535,21 +700,65 @@ static int hook_set_framebuf(const SceDisplayFrameBuf *pParam, int sync) {
             }
         }
 
-        int32_t ct = g_chalk_ticks;
-        if (ct > 0) {
-            draw_chalk_overlay(base, pitch, fb_w, fb_h, g_chalk_shape, g_chalk_label, ct);
-            g_chalk_ticks = ct - 1;
+        /* 2. Centered buy prompt when standing by a baked chalk wall/door/shutter/ammo crate */
+        char prompt[64];
+        uint32_t prompt_col = 0xFFF2F6FAu;
+        prompt[0] = '\0';
+
+        if (g_box_ticks > 0) {
+            sceClibSnprintf(prompt, sizeof(prompt), "BOX: %s", g_box_roll_name);
+            prompt_col = 0xFFFFE680u;
+        } else if (g_box_show_ticks > 0) {
+            sceClibSnprintf(prompt, sizeof(prompt), "RECEIVED: %s", g_box_roll_name);
+            prompt_col = 0xFF98FFB8u;
+        } else {
+            int32_t idx = g_active_spot_idx;
+            if (idx >= 0 && idx < NUM_BAKED_SPOTS) {
+                const BakedWallSpot *s = &g_baked_spots[idx];
+                if (s->is_box) {
+                    sceClibSnprintf(prompt, sizeof(prompt), "[SQ] MYSTERY BOX  %d PTS", (int)BOX_COST);
+                } else {
+                    sceClibSnprintf(prompt, sizeof(prompt), "[SQ] %s  %d PTS", s->name, (int)s->cost);
+                }
+                prompt_col = (g_points >= s->cost) ? 0xFFF2F8FFu : 0xFFA0A0E8u;
+            }
         }
 
+        if (prompt[0]) {
+            int ps = (fb_h >= 480) ? 2 : 1;
+            int plen = text_len_chars(prompt);
+            int pw = plen * (ps * 6);
+            int px = (fb_w - pw) / 2;
+            int py = fb_h - (fb_h / 5);
+            draw_rect_alpha(base, pitch, fb_w, fb_h, px - 10, py - 5, pw + 20, ps * 7 + 10, 0xB4080A0Eu);
+            draw_text_line(base, pitch, fb_w, fb_h, px, py, prompt, ps, prompt_col);
+        }
+
+        /* 3. Brief toast */
+        int32_t tt = g_toast_ticks;
+        if (tt > 0) {
+            int ts = (fb_h >= 480) ? 2 : 1;
+            int tlen = text_len_chars(g_toast_text);
+            int tw = tlen * (ts * 6);
+            int tx = (fb_w - tw) / 2;
+            int ty = fb_h - (fb_h / 9);
+            draw_rect_alpha(base, pitch, fb_w, fb_h, tx - 8, ty - 4, tw + 16, ts * 7 + 8, 0xA8080A0Cu);
+            draw_text_line(base, pitch, fb_w, fb_h, tx, ty, g_toast_text, ts, 0xFFE8F4FFu);
+            g_toast_ticks = tt - 1;
+        }
+
+        /* 4. Optional top debug bar (OFF by default; toggle SELECT + D-Pad Down) */
         if (g_debug_hud) {
             int ds = (fb_h >= 480) ? 2 : 1;
-            draw_rect_alpha(base, pitch, fb_w, fb_h, 8, 8, fb_w - 16, ds * 18 + 10, 0xAA080A0Cu);
+            draw_rect_alpha(base, pitch, fb_w, fb_h, 8, 8, fb_w - 16, ds * 26 + 12, 0xB4080A0Cu);
             draw_text_line(base, pitch, fb_w, fb_h, 14, 12, g_dbg_line1, ds, 0xFFE8F8FFu);
-            draw_text_line(base, pitch, fb_w, fb_h, 14, 14 + ds * 8, g_dbg_line2, ds, 0xFFB8FFD8u);
+            draw_text_line(base, pitch, fb_w, fb_h, 14, 14 + ds * 8, g_dbg_line2, ds, 0xFFFFE6A8u);
+            draw_text_line(base, pitch, fb_w, fb_h, 14, 16 + ds * 16, g_dbg_line3, ds, 0xFFB8FFD8u);
         }
 
         __sync_synchronize();
     }
+
     return TAI_CONTINUE(int, g_ref_set_fb, pParam, sync);
 }
 
@@ -560,9 +769,11 @@ static uint32_t dec_mov16(uint16_t h0, uint16_t h1) {
            (uint32_t)(h1 & 0xFFu);
 }
 
-static uintptr_t decode_movw_movt(uintptr_t addr, uint32_t expected_rd) {
-    const uint16_t *p = (const uint16_t *)addr;
-    uint16_t h0 = p[0], h1 = p[1], h2 = p[2], h3 = p[3];
+static uintptr_t decode_movw_movt_pair(uintptr_t addr_movw, uintptr_t addr_movt, uint32_t expected_rd) {
+    const uint16_t *pw = (const uint16_t *)addr_movw;
+    const uint16_t *pt = (const uint16_t *)addr_movt;
+    uint16_t h0 = pw[0], h1 = pw[1];
+    uint16_t h2 = pt[0], h3 = pt[1];
     if ((h0 & 0xFBF0u) != 0xF240u || (h1 & 0x8000u) != 0u || ((h1 >> 8) & 0xFu) != expected_rd ||
         (h2 & 0xFBF0u) != 0xF2C0u || (h3 & 0x8000u) != 0u || ((h3 >> 8) & 0xFu) != expected_rd) {
         return 0;
@@ -584,12 +795,18 @@ static void resolve_game_addrs(void *mgr) {
     }
 
     g_seg0 = fn_upd - OFF_FN_HOSTILES_UPDATE;
-    uintptr_t hud_slot = decode_movw_movt(g_seg0 + OFF_INS_HUD_MGR_MOVW, 0u);
-    uintptr_t plr_mgr  = decode_movw_movt(g_seg0 + OFF_INS_PLAYER_MGR_MOVW, 1u);
+    uintptr_t hud_slot = decode_movw_movt_pair(g_seg0 + OFF_INS_HUD_MGR_MOVW,
+                                               g_seg0 + OFF_INS_HUD_MGR_MOVW + 4u, 0u);
+    uintptr_t plr_mgr  = decode_movw_movt_pair(g_seg0 + OFF_INS_PLAYER_MGR_MOVW,
+                                               g_seg0 + OFF_INS_PLAYER_MGR_MOVW + 4u, 1u);
     if (!hud_slot || !plr_mgr) {
         g_addrs_ready = -1;
         return;
     }
+
+    uintptr_t rcb_slot = decode_movw_movt_pair(g_seg0 + OFF_INS_RENDER_CB_MOVW,
+                                               g_seg0 + OFF_INS_RENDER_CB_MOVT, 7u);
+    g_render_cb_slot = (void **)rcb_slot;
 
     g_hud_mgr_slot  = (void **)hud_slot;
     g_player_mgr    = (uint8_t *)plr_mgr;
@@ -631,26 +848,22 @@ static int try_grant_weapon(int32_t wep_id) {
     return 1;
 }
 
+static void set_toast(const char *text, int frames) {
+    sceClibSnprintf(g_toast_text, sizeof(g_toast_text), "%s", text);
+    g_toast_ticks = frames;
+}
+
 static void set_banner(const char *text, int ticks) {
     sceClibSnprintf(g_banner, sizeof(g_banner), "%s", text);
     g_banner_ticks = ticks;
     g_hud_dirty = 1;
 }
 
-static void show_chalk(int shape, const char *label, int frames) {
-    sceClibSnprintf(g_chalk_label, sizeof(g_chalk_label), "%s", label);
-    g_chalk_shape = shape;
-    g_chalk_ticks = frames;
-}
-
 static void add_points(int32_t delta, const char *label) {
     g_points += delta;
     if (g_points < 0) g_points = 0;
-    if (label && label[0]) {
-        set_banner(label, 90);
-    } else {
-        g_hud_dirty = 1;
-    }
+    if (label && label[0]) set_banner(label, 90);
+    else                   g_hud_dirty = 1;
 }
 
 static void render_hud_now(void *hud) {
@@ -683,29 +896,55 @@ static void update_debug_strings(void *mgr, void *player) {
                     (int)st, (int)fl, (int)w, (int)g_display_round,
                     (int)tk, (int)wk, (int)wt, (int)alv);
 
+    if (g_cam_valid) {
+        float cam[16];
+        const volatile float *cams = g_cam;
+        for (int i = 0; i < 16; i++) cam[i] = cams[i];
+        float px, py, pz;
+        extract_cam_pos(cam, g_mat_mode, &px, &py, &pz);
+        char xs[16], ys[16], zs[16], ds[16];
+        fmt_f1(xs, sizeof(xs), px);
+        fmt_f1(ys, sizeof(ys), py);
+        fmt_f1(zs, sizeof(zs), pz);
+        fmt_f1(ds, sizeof(ds), g_nearest_dist);
+        int32_t ni = g_nearest_spot_idx;
+        const char *nn = (ni >= 0 && ni < NUM_BAKED_SPOTS) ? g_baked_spots[ni].name : "-";
+        sceClibSnprintf(g_dbg_line2, sizeof(g_dbg_line2),
+                        "M%d%s %s,%s,%s NEAR:%s %sM",
+                        (int)g_mat_mode, (g_mat_mode_override < 0) ? "A" : "L",
+                        xs, ys, zs, nn, ds);
+    } else {
+        sceClibSnprintf(g_dbg_line2, sizeof(g_dbg_line2),
+                        "WVP:%u CAM:%u RCB:%d SPOTS:%d",
+                        (unsigned)g_wvp_hits, (unsigned)g_cam_hits,
+                        g_render_cb_slot ? 1 : 0, NUM_BAKED_SPOTS);
+    }
+
     if (player) {
         const uint8_t *p = (const uint8_t *)player;
         uint32_t pf = *(const volatile uint32_t *)(p + PLR_OFF_FLAGS);
         int32_t a90 = *(const volatile int32_t *)(p + PLR_OFF_CUR_WEP);
         int32_t s0  = *(const volatile int32_t *)(p + PLR_OFF_SLOT0_WEP);
         int32_t s1  = *(const volatile int32_t *)(p + PLR_OFF_SLOT1_WEP);
-        sceClibSnprintf(g_dbg_line2, sizeof(g_dbg_line2),
-                        "FLG:%02X A90:%d S0:%d S1:%d PTS:%d",
-                        (unsigned)(pf & 0xFFu), (int)a90, (int)s0, (int)s1, (int)g_points);
+        sceClibSnprintf(g_dbg_line3, sizeof(g_dbg_line3),
+                        "FLG:%02X A90:%d S0:%d S1:%d PTS:%d WVP:%u CAM:%u",
+                        (unsigned)(pf & 0xFFu), (int)a90, (int)s0, (int)s1,
+                        (int)g_points, (unsigned)g_wvp_hits, (unsigned)g_cam_hits);
     } else {
-        sceClibSnprintf(g_dbg_line2, sizeof(g_dbg_line2), "PLR:NULL AR:%d PTS:%d",
-                        (int)g_addrs_ready, (int)g_points);
+        sceClibSnprintf(g_dbg_line3, sizeof(g_dbg_line3),
+                        "PLR:NULL PTS:%d WVP:%u CAM:%u",
+                        (int)g_points, (unsigned)g_wvp_hits, (unsigned)g_cam_hits);
     }
 }
 
 static void hook_hostiles_reset(void *mgr) {
     TAI_CONTINUE(void, g_ref_reset, mgr);
     resolve_game_addrs(mgr);
-    /* Do NOT force g_in_hostiles=1 or wipe g_points here: reset fires during boot/menus */
     g_in_hostiles = 0;
     g_update_watchdog = 0;
-    g_chalk_ticks = 0;
+    g_active_spot_idx = -1;
     g_box_ticks = 0;
+    g_box_show_ticks = 0;
     g_match_reset_seen = 1;
 }
 
@@ -713,7 +952,7 @@ static void hook_wave_msg(void *hud, int wave_idx) {
     TAI_CONTINUE(void, g_ref_wave_msg, hud, wave_idx);
     if (!g_in_hostiles) return;
 
-    int32_t new_round = wave_idx + 1; /* 0-based wave_idx -> 1-based Round */
+    int32_t new_round = wave_idx + 1;
     if (new_round < 1) new_round = 1;
     if (new_round > g_display_round) {
         g_display_round = new_round;
@@ -736,46 +975,54 @@ static void handle_controls(void) {
     uint32_t pressed = btn & ~g_prev_btn;
     g_prev_btn = btn;
 
-    /* SELECT + D-Pad Up: toggle live on-screen debug strip */
-    if ((btn & SCE_CTRL_SELECT) && (pressed & SCE_CTRL_UP)) {
-        g_debug_hud = g_debug_hud ? 0 : 1;
-        return;
-    }
-
-    /* R + D-Pad Left: cycle wall-buy chalk outline */
-    if ((btn & SCE_CTRL_RTRIGGER) && (pressed & SCE_CTRL_LEFT)) {
-        g_wb_idx = (g_wb_idx + 1) % NUM_WALLBUYS;
-        const WepEntry *w = &g_wallbuys[g_wb_idx];
-        char lbl[48];
-        sceClibSnprintf(lbl, sizeof(lbl), "%s - %d PTS", w->name, (int)w->cost);
-        show_chalk(w->shape, lbl, 180);
-    }
-
-    /* R + D-Pad Right: buy shown wall weapon */
-    if ((btn & SCE_CTRL_RTRIGGER) && (pressed & SCE_CTRL_RIGHT)) {
-        const WepEntry *w = &g_wallbuys[g_wb_idx];
-        char lbl[48];
-        if (g_points < w->cost) {
-            sceClibSnprintf(lbl, sizeof(lbl), "NEED %d PTS", (int)w->cost);
-            show_chalk(w->shape, lbl, 90);
-        } else {
-            int ok = try_grant_weapon(w->id);
-            add_points(-w->cost, ok ? w->name : "BOUGHT (CHECK S0)");
-            sceClibSnprintf(lbl, sizeof(lbl), "%s %s", w->name, ok ? "EQUIPPED" : "STAGED");
-            show_chalk(w->shape, lbl, 120);
+    if (btn & SCE_CTRL_SELECT) {
+        if (pressed & SCE_CTRL_DOWN) {
+            g_debug_hud = g_debug_hud ? 0 : 1;
+            return;
+        }
+        if (pressed & SCE_CTRL_RIGHT) {
+            /* Cycle AUTO -> M0 -> M1 -> M2 -> M3 -> AUTO */
+            static const char *mode_names[5] = {
+                "CAM: AUTO", "CAM: M0 COL/WLD", "CAM: M1 ROW/WLD",
+                "CAM: M2 COL/VIEW", "CAM: M3 ROW/VIEW"
+            };
+            g_mat_mode_override++;
+            if (g_mat_mode_override > 3) g_mat_mode_override = -1;
+            if (g_mat_mode_override >= 0) g_mat_mode = g_mat_mode_override;
+            set_toast(mode_names[g_mat_mode_override + 1], 110);
+            return;
         }
     }
 
-    /* R + D-Pad Down: 950 PTS Mystery Box roll */
-    if ((btn & SCE_CTRL_RTRIGGER) && (pressed & SCE_CTRL_DOWN) && g_box_ticks == 0) {
-        if (g_points < BOX_COST) {
-            show_chalk(CHALK_BOX, "NEED 950 PTS", 90);
+    int32_t idx = g_active_spot_idx;
+    if ((pressed & SCE_CTRL_SQUARE) && idx >= 0 && idx < NUM_BAKED_SPOTS) {
+        const BakedWallSpot *s = &g_baked_spots[idx];
+        if (s->is_box) {
+            if (g_box_ticks == 0) {
+                if (g_points < BOX_COST) {
+                    set_toast("NEED 950 PTS", 90);
+                } else {
+                    g_rng ^= pad.timeStamp ^ (g_tick << 5);
+                    g_box_result_idx = (int)(next_rng() % NUM_BOX_POOL);
+                    g_box_spot_idx = idx;
+                    g_box_ticks = 64;
+                    g_box_show_ticks = 0;
+                    sceClibSnprintf(g_box_roll_name, sizeof(g_box_roll_name), "...");
+                    add_points(-BOX_COST, "");
+                }
+            }
         } else {
-            g_rng ^= pad.timeStamp ^ (g_tick << 5);
-            g_box_result_idx = (int)(next_rng() % NUM_BOX_POOL);
-            g_box_ticks = 64;
-            add_points(-BOX_COST, "");
-            show_chalk(CHALK_BOX, "ROLLING...", 90);
+            if (g_points < s->cost) {
+                char msg[32];
+                sceClibSnprintf(msg, sizeof(msg), "NEED %d PTS", (int)s->cost);
+                set_toast(msg, 90);
+            } else {
+                int ok = try_grant_weapon(s->wep_id);
+                add_points(-s->cost, ok ? s->name : "BOUGHT (CHECK S0)");
+                char msg[48];
+                sceClibSnprintf(msg, sizeof(msg), "%s %s", s->name, ok ? "EQUIPPED" : "STAGED");
+                set_toast(msg, 110);
+            }
         }
     }
 }
@@ -796,10 +1043,11 @@ static void hook_hostiles_update(void *mgr) {
     if (!active_now) {
         g_in_hostiles = 0;
         g_update_watchdog = 0;
+        g_active_spot_idx = -1;
         if (state <= 0 || state > 2) {
             g_match_active = 0;
-            g_chalk_ticks = 0;
             g_box_ticks = 0;
+            g_box_show_ticks = 0;
         }
         return;
     }
@@ -813,16 +1061,11 @@ static void hook_hostiles_update(void *mgr) {
     if (wave_idx < 0 || wave_idx > 999) wave_idx = 0;
     if (total_kills < 0) total_kills = 0;
 
-    /* Reset points ONLY on a genuine fresh match (wave 0 + kills 0) */
     int fresh_restart = (wave_idx == 0 && total_kills == 0) &&
                         (g_match_reset_seen || g_prev_wave_idx > 0 || g_prev_total_kills > 0);
     if (!g_match_active || fresh_restart) {
-        if (!g_match_active && !fresh_restart && g_points < START_POINTS) {
-            g_points = START_POINTS;
-        }
-        if (fresh_restart) {
-            g_points = START_POINTS;
-        }
+        if (!g_match_active && !fresh_restart && g_points < START_POINTS) g_points = START_POINTS;
+        if (fresh_restart) g_points = START_POINTS;
         g_match_active = 1;
         g_match_reset_seen = 0;
         g_prev_wave_idx = wave_idx;
@@ -831,7 +1074,6 @@ static void hook_hostiles_update(void *mgr) {
         g_round_pulse = 80u;
         g_hud_dirty = 1;
     } else {
-        /* Automatic kill points from verified HostilesMgr +0x904 counter */
         if (total_kills > g_prev_total_kills) {
             int32_t dk = total_kills - g_prev_total_kills;
             if (dk <= 10) {
@@ -842,7 +1084,6 @@ static void hook_hostiles_update(void *mgr) {
         }
         g_prev_total_kills = total_kills;
 
-        /* Round advancement (0-based wave_idx -> 1-based Round) */
         int32_t cur_round = wave_idx + 1;
         if (wave_idx > g_prev_wave_idx) {
             g_prev_wave_idx = wave_idx;
@@ -857,25 +1098,24 @@ static void hook_hostiles_update(void *mgr) {
         }
     }
 
-    if ((g_tick & 1u) == 0u) {
-        handle_controls();
-    }
+    update_active_spot();
+    handle_controls();
 
-    /* Mystery Box roll animation */
     if (g_box_ticks > 0) {
         g_box_ticks--;
         if (g_box_ticks == 0) {
-            const WepEntry *won = &g_box_pool[g_box_result_idx];
+            const BoxEntry *won = &g_box_pool[g_box_result_idx];
             int ok = try_grant_weapon(won->id);
-            char lbl[48];
-            sceClibSnprintf(lbl, sizeof(lbl), "%s", won->name);
-            show_chalk(won->shape, lbl, 180);
+            g_box_show_ticks = 180;
+            sceClibSnprintf(g_box_roll_name, sizeof(g_box_roll_name), "%s", won->name);
             set_banner(ok ? won->name : "BOX READY (CHECK S0)", 120);
         } else if ((g_box_ticks > 20 && (g_box_ticks % 4) == 0) ||
                    (g_box_ticks <= 20 && (g_box_ticks % 8) == 0)) {
             int show = (int)(next_rng() % NUM_BOX_POOL);
-            show_chalk(CHALK_BOX, g_box_pool[show].name, 20);
+            sceClibSnprintf(g_box_roll_name, sizeof(g_box_roll_name), "%s", g_box_pool[show].name);
         }
+    } else if (g_box_show_ticks > 0) {
+        g_box_show_ticks--;
     }
 
     if (g_banner_ticks > 0) {
@@ -891,9 +1131,7 @@ static void hook_hostiles_update(void *mgr) {
         void *hud_mgr = *g_hud_mgr_slot;
         if (hud_mgr) {
             void *hud = g_get_hud(hud_mgr);
-            if (hud) {
-                render_hud_now(hud);
-            }
+            if (hud) render_hud_now(hud);
         }
     }
 }
@@ -912,10 +1150,11 @@ int module_start(SceSize argc, const void *args) {
         return SCE_KERNEL_START_FAILED;
     }
 
-    g_hook_uid[0] = taiHookFunctionOffset(&g_ref_update,   info.modid, 0, OFF_FN_HOSTILES_UPDATE, 1, hook_hostiles_update);
-    g_hook_uid[1] = taiHookFunctionOffset(&g_ref_reset,    info.modid, 0, OFF_FN_HOSTILES_RESET,  1, hook_hostiles_reset);
-    g_hook_uid[2] = taiHookFunctionOffset(&g_ref_wave_msg, info.modid, 0, OFF_FN_WAVE_MSG,        1, hook_wave_msg);
-    g_hook_uid[3] = taiHookFunctionImport(&g_ref_set_fb,   TAI_MAIN_MODULE,
+    g_hook_uid[0] = taiHookFunctionOffset(&g_ref_update,       info.modid, 0, OFF_FN_HOSTILES_UPDATE, 1, hook_hostiles_update);
+    g_hook_uid[1] = taiHookFunctionOffset(&g_ref_reset,        info.modid, 0, OFF_FN_HOSTILES_RESET,  1, hook_hostiles_reset);
+    g_hook_uid[2] = taiHookFunctionOffset(&g_ref_wave_msg,     info.modid, 0, OFF_FN_WAVE_MSG,        1, hook_wave_msg);
+    g_hook_uid[3] = taiHookFunctionOffset(&g_ref_uniform_mat4, info.modid, 0, OFF_FN_UNIFORM_MAT4,    1, hook_uniform_mat4);
+    g_hook_uid[4] = taiHookFunctionImport(&g_ref_set_fb,       TAI_MAIN_MODULE,
                                           NID_LIB_DISPLAY_USER, NID_FN_SET_FRAMEBUF,
                                           hook_set_framebuf);
 
@@ -928,6 +1167,7 @@ int module_stop(SceSize argc, const void *args) {
     if (g_hook_uid[0] >= 0) taiHookRelease(g_hook_uid[0], g_ref_update);
     if (g_hook_uid[1] >= 0) taiHookRelease(g_hook_uid[1], g_ref_reset);
     if (g_hook_uid[2] >= 0) taiHookRelease(g_hook_uid[2], g_ref_wave_msg);
-    if (g_hook_uid[3] >= 0) taiHookRelease(g_hook_uid[3], g_ref_set_fb);
+    if (g_hook_uid[3] >= 0) taiHookRelease(g_hook_uid[3], g_ref_uniform_mat4);
+    if (g_hook_uid[4] >= 0) taiHookRelease(g_hook_uid[4], g_ref_set_fb);
     return SCE_KERNEL_STOP_SUCCESS;
 }
