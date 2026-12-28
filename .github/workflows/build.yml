@@ -1,0 +1,20 @@
+name: Build Vita Plugin
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: vitasdk/vitasdk:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          mkdir -p build && cd build
+          cmake ..
+          make -j$(nproc)
+      - name: Upload suprx
+        uses: actions/upload-artifact@v4
+        with:
+          name: zombies_mod
+          path: build/zombies_mod.suprx
