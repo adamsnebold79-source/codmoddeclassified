@@ -276,6 +276,15 @@ static int32_t             g_box_result_idx = 0;
 static volatile int32_t    g_box_show_ticks = 0;
 static char                g_box_roll_name[32] = "";
 
+static int is_plausible_ptr(const void *p) {
+    uintptr_t a = (uintptr_t)p;
+    return (a >= 0x80000000u && a < 0xE0000000u);
+}
+
+static int is_plausible_aligned_ptr(const void *p) {
+    return is_plausible_ptr(p) && ((((uintptr_t)p) & 3u) == 0u);
+}
+
 static uint32_t next_rng(void) {
     g_rng = g_rng * 1664525u + 1013904223u;
     return g_rng;
@@ -662,22 +671,16 @@ static void update_active_spot(void) {
 }
 
 static void *get_local_player(void) {
-    if (!g_player_mgr) return 0;
+    if (!is_plausible_aligned_ptr(g_player_mgr)) return 0;
     uint32_t idx = *(const volatile uint32_t *)(g_player_mgr + PMGR_OFF_LOCAL_IDX);
     if (idx >= 8u) return 0;
     const uint8_t *entry = g_player_mgr + PMGR_OFF_ARRAY + (idx * PMGR_ENTRY_STRIDE);
-    return *(void *const *)(entry + PMGR_ENTRY_PTR);
-}
-
-static void *get_wep_mgr(void *player) {
-    if (!player) return 0;
-    uint8_t *sub = *(uint8_t *const *)((uint8_t *)player + PLR_OFF_SUBOBJ);
-    if (!sub) return 0;
-    return *(void *const *)(sub + SUBOBJ_OFF_WEP_MGR);
+    void *plr = *(void *const *)(entry + PMGR_ENTRY_PTR);
+    return is_plausible_aligned_ptr(plr) ? plr : 0;
 }
 
 static int is_player_valid(void *player) {
-    if (!player) return 0;
+    if (!is_plausible_aligned_ptr(player)) return 0;
     const uint8_t *p = (const uint8_t *)player;
     uint32_t flags = *(const volatile uint32_t *)(p + PLR_OFF_FLAGS);
     if ((flags & 1u) == 0u) return 0;
@@ -685,15 +688,37 @@ static int is_player_valid(void *player) {
     return 1;
 }
 
-/* Capture live give_wep(0x811dad08) call signature from engine */
+static void *get_wep_mgr(void *player) {
+    if (!is_player_valid(player)) return 0;
+    uint8_t *sub = *(uint8_t *const *)((uint8_t *)player + PLR_OFF_SUBOBJ);
+    if (!is_plausible_aligned_ptr(sub)) return 0;
+    void *wm = *(void *const *)(sub + SUBOBJ_OFF_WEP_MGR);
+    return is_plausible_aligned_ptr(wm) ? wm : 0;
+}
+
+static int get_item_tbl_range(const uint8_t **out_arr, uint32_t *out_cnt) {
+    if (!is_plausible_aligned_ptr(g_item_tbl_slot)) return 0;
+    const uint8_t *tbl = *g_item_tbl_slot;
+    if (!is_plausible_aligned_ptr(tbl)) return 0;
+    uint32_t cnt = *(const volatile uint32_t *)(tbl + ITEM_TBL_OFF_COUNT);
+    const uint8_t *arr = *(const uint8_t *const *)(tbl + ITEM_TBL_OFF_ARRAY);
+    if (!is_plausible_aligned_ptr(arr) || cnt == 0u || cnt > 2048u) return 0;
+    *out_arr = arr;
+    *out_cnt = cnt;
+    return 1;
+}
+
+/* Capture live give_wep(0x811dad08) call signature safely — skip map load */
 static void *hook_give_wep(void *wep_mgr, int32_t a1, int32_t a2, const void *desc, int32_t flag) {
-    if (!g_in_our_grant && wep_mgr && a1 >= 0 && a1 < 7 && desc) {
+    if (g_in_hostiles && g_addrs_ready == 1 && !g_in_our_grant &&
+        is_plausible_aligned_ptr(wep_mgr) && a1 >= 0 && a1 < 7 &&
+        is_plausible_aligned_ptr(desc)) {
         g_gw_hits++;
         void *local_mgr = get_wep_mgr(get_local_player());
         if (local_mgr && wep_mgr == local_mgr) {
             g_gw_local_hits++;
             const int32_t *dw = (const int32_t *)desc;
-            const uint8_t *def_ptr = (const uint8_t *)dw[1];
+            const uint8_t *def_ptr = (const uint8_t *)(uintptr_t)dw[1];
             if (!g_gw_primary_locked || a1 == 0) {
                 g_gw_r1 = a1;
                 g_gw_r2 = a2;
@@ -702,8 +727,15 @@ static void *hook_give_wep(void *wep_mgr, int32_t a1, int32_t a2, const void *de
                 g_gw_local_captured = 1;
                 if (a1 == 0) g_gw_primary_locked = 1;
             }
-            if (def_ptr) {
-                valid_def_str(def_ptr, g_gw_seen_name, (int)sizeof(g_gw_seen_name));
+            const uint8_t *arr = 0;
+            uint32_t cnt = 0;
+            if (get_item_tbl_range(&arr, &cnt)) {
+                uintptr_t dp = (uintptr_t)def_ptr;
+                uintptr_t lo = (uintptr_t)arr;
+                uintptr_t hi = lo + (uintptr_t)cnt * ITEM_DEF_STRIDE;
+                if (dp >= lo && dp + ITEM_DEF_STRIDE <= hi) {
+                    valid_def_str(def_ptr, g_gw_seen_name, (int)sizeof(g_gw_seen_name));
+                }
             }
         }
     }
@@ -884,10 +916,10 @@ static uintptr_t decode_movw_movt_pair(uintptr_t addr_movw, uintptr_t addr_movt,
 }
 
 static void resolve_game_addrs(void *mgr) {
-    if (g_addrs_ready != 0 || !mgr) return;
+    if (g_addrs_ready != 0 || !is_plausible_aligned_ptr(mgr)) return;
 
     uint32_t *vt = *(uint32_t **)mgr;
-    if (!vt) return;
+    if (!is_plausible_aligned_ptr(vt)) return;
 
     uintptr_t fn_upd = (uintptr_t)(vt[3] & ~1u);
     uintptr_t fn_rst = (uintptr_t)(vt[5] & ~1u);
@@ -924,13 +956,11 @@ static void resolve_game_addrs(void *mgr) {
 }
 
 static const void *find_item_def(const char *key) {
-    if (!g_item_tbl_slot || !key || !key[0]) return 0;
-    const uint8_t *tbl = *g_item_tbl_slot;
-    if (!tbl) return 0;
-    uint32_t cnt = *(const volatile uint32_t *)(tbl + ITEM_TBL_OFF_COUNT);
-    const uint8_t *arr = *(const uint8_t *const *)(tbl + ITEM_TBL_OFF_ARRAY);
+    if (!key || !key[0]) return 0;
+    const uint8_t *arr = 0;
+    uint32_t cnt = 0;
+    if (!get_item_tbl_range(&arr, &cnt)) return 0;
     g_tbl_count = cnt;
-    if (!arr || cnt == 0u || cnt > 2048u) return 0;
 
     const void *best_def = 0;
     int best_score = 9999;
@@ -1072,8 +1102,6 @@ static void hook_hostiles_reset(void *mgr) {
     g_active_spot_idx = -1;
     g_box_ticks = 0;
     g_box_show_ticks = 0;
-    g_gw_local_captured = 0;
-    g_gw_primary_locked = 0;
     g_match_reset_seen = 1;
 }
 
